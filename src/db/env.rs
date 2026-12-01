@@ -2,9 +2,10 @@ use super::error::{AdsError, AdsResult, AdsSrcContext, AdsSrcLoc};
 use super::inst::{AdsFrameRef, AdsInstruction};
 use crate::error::{Errs, SrcSpan};
 use crate::expr::{
-    ExprBinOp, ExprCompiler, ExprEnv, ExprLabel, ExprNotStaticReason,
-    ExprStatic, ExprSymbolProvenance, ExprType, ExprTypeError, ExprTypeResult,
-    ExprUnOp, ExprValue, make_global_builtin_values,
+    ExprBinOp, ExprCompiler, ExprEnv, ExprLabel, ExprNotStaticContext,
+    ExprNotStaticReason, ExprStatic, ExprSymbolProvenance, ExprType,
+    ExprTypeError, ExprTypeResult, ExprUnOp, ExprValue, VarNotStaticContext,
+    make_global_builtin_values,
 };
 use crate::parse::AdsModuleAst;
 use crate::parse::{ExprAst, HereLabelKind, IdentifierAst, SymbolTable};
@@ -15,9 +16,23 @@ use std::rc::Rc;
 
 //===========================================================================//
 
+/// The identifier name for the simulated processor's program counter.
+const PC_NAME: &str = "PC";
+
+//===========================================================================//
+
+#[derive(Clone)]
 pub(super) enum AdsDeclKind {
-    Immutable(ExprStatic),
+    /// An immutable local variable that's non-static because its value is not
+    /// static.
+    Immutable(Rc<ExprNotStaticContext>),
+    /// A loop variable; immutable, but non-static because its value is
+    /// different for each loop iteration.
+    LoopVar,
+    /// A mutable (and therefore non-static) local variable.
     Mutable,
+    /// An immutable local variable with a static value.
+    Static(ExprValue),
 }
 
 //===========================================================================//
@@ -91,13 +106,15 @@ impl<'a> AdsVariable<'a> {
         match self.0 {
             AdsVarKind::Builtin(_) => Err(AdsVariableImmutableReason::Builtin),
             AdsVarKind::Declared(frame_ref, decl) => match &decl.kind {
-                AdsDeclKind::Immutable(_) => {
+                AdsDeclKind::Mutable => {
+                    Ok(AdsInstruction::SetValue(frame_ref, decl.stack_index))
+                }
+                AdsDeclKind::Immutable(_)
+                | AdsDeclKind::LoopVar
+                | AdsDeclKind::Static(_) => {
                     Err(AdsVariableImmutableReason::DeclaredImmutable(
                         decl.id_loc.clone(),
                     ))
-                }
-                AdsDeclKind::Mutable => {
-                    Ok(AdsInstruction::SetValue(frame_ref, decl.stack_index))
                 }
             },
             AdsVarKind::Pc => Ok(AdsInstruction::SetPc),
@@ -118,15 +135,39 @@ impl<'a> AdsVariable<'a> {
     pub fn expr_static(&self, span: SrcSpan, name: &Rc<str>) -> ExprStatic {
         match self.0 {
             AdsVarKind::Builtin((value, _)) => Ok(value.clone()),
-            AdsVarKind::Declared(_, decl)
-                if let AdsDeclKind::Immutable(expr_static) = &decl.kind =>
-            {
-                expr_static.clone()
+            AdsVarKind::Declared(_, decl) => match &decl.kind {
+                AdsDeclKind::Immutable(context) => {
+                    Err(ExprNotStaticReason::Variable {
+                        span,
+                        name: name.clone(),
+                        context: VarNotStaticContext::DefinitionNotStatic(
+                            context.clone(),
+                        ),
+                    })
+                }
+                AdsDeclKind::LoopVar => Err(ExprNotStaticReason::Variable {
+                    span,
+                    name: name.clone(),
+                    context: VarNotStaticContext::RuntimeLoopVariable(
+                        decl.id_loc.primary(),
+                    ),
+                }),
+                AdsDeclKind::Mutable => Err(ExprNotStaticReason::Variable {
+                    span,
+                    name: name.clone(),
+                    context: VarNotStaticContext::MutableAtRunTime(
+                        decl.id_loc.primary(),
+                    ),
+                }),
+                AdsDeclKind::Static(value) => Ok(value.clone()),
+            },
+            AdsVarKind::Pc => {
+                Err(ExprNotStaticReason::Register { span, name: PC_NAME })
+            }
+            AdsVarKind::Register(name) => {
+                Err(ExprNotStaticReason::Register { span, name })
             }
             AdsVarKind::Symbol(label) => Ok(ExprValue::Label(label.clone())),
-            _ => {
-                Err(ExprNotStaticReason::Variable { span, name: name.clone() })
-            }
         }
     }
 }
@@ -227,6 +268,10 @@ impl<'a> AdsTypeEnv<'a> {
 
     fn current_scope_mut(&mut self) -> &mut AdsScope {
         self.frame_stack.last_mut().unwrap().last_mut().unwrap()
+    }
+
+    pub fn current_src_path(&self) -> &Rc<str> {
+        &self.context_stack.last().unwrap().path
     }
 
     pub fn current_src_context(&self) -> Rc<AdsSrcContext> {
@@ -390,7 +435,7 @@ impl<'a> AdsTypeEnv<'a> {
                 return Some(AdsVariable(AdsVarKind::Register(register)));
             }
         }
-        if name.eq_ignore_ascii_case("PC") {
+        if name.eq_ignore_ascii_case(PC_NAME) {
             return Some(AdsVariable(AdsVarKind::Pc));
         }
         if let Some(label) = self.symbols.get(name) {
@@ -539,7 +584,7 @@ mod tests {
         ExprValue, SimSystem,
     };
     use crate::error::SrcSpan;
-    use crate::expr::ExprNotStaticReason;
+    use crate::expr::{ExprNotStaticReason, VarNotStaticContext};
     use crate::parse::{
         CompoundIdAst, ExprAst, ExprAstNode, IdentifierAst, IdentifierKind,
         SymbolTable,
@@ -579,11 +624,14 @@ mod tests {
 
     #[test]
     fn typecheck_identifier_expr() {
+        let path = Rc::<str>::from("input");
         let system = SimSystem::with_nop_cpu();
         let symbols = SymbolTable::default();
-        let mut env = AdsTypeEnv::new(Rc::from("input"), &system, &symbols);
+        let mut env = AdsTypeEnv::new(path.clone(), &system, &symbols);
         env.add_declaration(
-            AdsDeclKind::Immutable(Err(ExprNotStaticReason::Phantom)),
+            AdsDeclKind::Immutable(Rc::new(
+                ExprNotStaticReason::Fiat.context(&path),
+            )),
             IdentifierAst {
                 span: SrcSpan::from_byte_range(1..4),
                 name: Rc::from("foo"),
@@ -594,7 +642,15 @@ mod tests {
         let (instructions, expr_type, expr_static) =
             env.typecheck_expression(id_ast("foo", 10..13)).unwrap();
         assert_eq!(expr_type, ExprType::Boolean);
-        assert_matches!(expr_static, Err(ExprNotStaticReason::Phantom));
+        assert_matches!(
+            expr_static,
+            Err(ExprNotStaticReason::Variable {
+                span: _,
+                name,
+                context: VarNotStaticContext::DefinitionNotStatic(context),
+            }) if &*name == "foo" &&
+                  matches!(context.reason, ExprNotStaticReason::Fiat)
+        );
         assert_matches!(
             instructions.as_slice(),
             [AdsInstruction::GetValue(AdsFrameRef(0), 0)]

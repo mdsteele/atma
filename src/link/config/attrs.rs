@@ -5,10 +5,10 @@ use super::builtin::{
 use super::checksum::ChecksumFormat;
 use super::env::ConfigTypeEnv;
 use super::error::{ConfigAttr, ConfigEntryKind, ConfigError, ConfigResult};
-use super::variable::ConfigVariableOr;
+use super::variable::{ConfigVarContextOr, ConfigVariableOr};
 use crate::addr::{Addr, Align, BitWidth, Size};
 use crate::error::{Errs, SrcSpan};
-use crate::expr::ExprType;
+use crate::expr::{ExprType, VarNotStaticContext};
 use crate::obj::ObjExpr;
 use crate::parse::{AttributeAst, ExprAst, IdentifierAst};
 use num_bigint::BigInt;
@@ -278,7 +278,7 @@ impl LinkChecksumAttrs {
 #[derive(Clone, Default)]
 pub(super) struct LinkExportAttrs {
     pub space: Option<Rc<str>>,
-    pub addr: Option<ConfigVariableOr<Addr>>,
+    pub addr: Option<ConfigVarContextOr<Addr>>,
 }
 
 impl LinkExportAttrs {
@@ -340,7 +340,7 @@ impl LinkExportAttrs {
         env: &ConfigTypeEnv,
         vars: &mut Vec<ObjExpr>,
         expr_ast: ExprAst,
-    ) -> ConfigResult<ConfigVariableOr<Addr>> {
+    ) -> ConfigResult<ConfigVarContextOr<Addr>> {
         let expr_span = expr_ast.span;
         match env.typecheck_expression(expr_ast)? {
             (_, ExprType::Integer, Ok(static_value)) => {
@@ -352,10 +352,16 @@ impl LinkExportAttrs {
                         value: bigint.clone(),
                     })
                 })?;
-                Ok(ConfigVariableOr::Static(addr))
+                Ok(ConfigVarContextOr::Static(addr))
             }
-            (expr, ExprType::Integer, Err(_)) => {
-                Ok(ConfigVariableOr::new_variable(vars, expr))
+            (expr, ExprType::Integer, Err(reason)) => {
+                Ok(ConfigVarContextOr::new_variable(
+                    vars,
+                    expr,
+                    VarNotStaticContext::DefinitionNotStatic(Rc::new(
+                        reason.context(env.current_src_path()),
+                    )),
+                ))
             }
             (_, expr_type, _) => Err(Errs::one(ConfigError::AttrTypeError {
                 attribute: ConfigAttr::ExportAddr,

@@ -142,6 +142,37 @@ fn word_selection_operator() {
 // Variables:
 
 #[test]
+fn declare_mixed_lvalue() {
+    let source = r#"\
+      let ((foo, bar), ((_, baz), _)) = ((1, "2"), ((3, %true), {5}))
+      print foo
+      print bar
+      print baz
+    "#;
+    assert_eq!(compile_and_run(source), "1\n\"2\"\n%true\n");
+}
+
+#[test]
+fn declare_tuple_lvalue() {
+    let source = r#"\
+      let (foo, bar) = (1, "2")
+      print foo
+      print bar
+    "#;
+    assert_eq!(compile_and_run(source), "1\n\"2\"\n");
+}
+
+#[test]
+fn declare_wildcard_lvalue() {
+    let source = r#"\
+      let _ = (1, 2)
+      let foo = (3, 4)
+      print foo
+    "#;
+    assert_eq!(compile_and_run(source), "(3, 4)\n");
+}
+
+#[test]
 fn get_and_set_pc() {
     // Unlike user-defined variables, "PC" is case-insensitive.
     let source = r#"\
@@ -156,7 +187,7 @@ fn get_and_set_pc() {
 }
 
 #[test]
-fn index_lvalue_with_list() {
+fn set_index_lvalue_with_list() {
     let source = r#"\
       var list = {0, 1, 2}
       set list[1] = 3
@@ -166,7 +197,7 @@ fn index_lvalue_with_list() {
 }
 
 #[test]
-fn index_lvalue_with_list_of_lists() {
+fn set_index_lvalue_with_list_of_lists() {
     let source = r#"\
       var list = {{0}, {1, 2}, {3, 4, 5}}
       set list[0] = {6}
@@ -177,7 +208,7 @@ fn index_lvalue_with_list_of_lists() {
 }
 
 #[test]
-fn index_lvalue_with_tuple() {
+fn set_index_lvalue_with_tuple() {
     let source = r#"\
       var tuple = (42, %true, "foo")
       set tuple[2] = "bar"
@@ -188,7 +219,7 @@ fn index_lvalue_with_tuple() {
 }
 
 #[test]
-fn memory_lvalue() {
+fn set_memory_lvalue() {
     let source = r#"\
       set ([$00], [$01]) = (37, 42)
       when read 0 {
@@ -202,7 +233,7 @@ fn memory_lvalue() {
 }
 
 #[test]
-fn tuple_lvalue() {
+fn set_tuple_lvalue() {
     let source = r#"\
       var integer = 0
       var list = {0}
@@ -214,7 +245,7 @@ fn tuple_lvalue() {
 }
 
 #[test]
-fn tuple_lvalue_with_aliased_memory() {
+fn set_tuple_lvalue_with_aliased_memory() {
     let source = r#"\
       set [$00] = 0
       set [$01] = 7
@@ -226,7 +257,7 @@ fn tuple_lvalue_with_aliased_memory() {
 }
 
 #[test]
-fn tuple_lvalue_with_aliased_variable() {
+fn set_tuple_lvalue_with_aliased_variable() {
     let source = r#"\
       var foo = 0
       set (foo, foo, foo) = (1, 2, 3)
@@ -236,7 +267,7 @@ fn tuple_lvalue_with_aliased_variable() {
 }
 
 #[test]
-fn tuple_lvalue_with_aliased_indexed_list() {
+fn set_tuple_lvalue_with_aliased_indexed_list() {
     let source = r#"\
       var foo = {0, 1, 2, 3}
       set (foo[1], foo[2]) = (4, 5)
@@ -246,7 +277,7 @@ fn tuple_lvalue_with_aliased_indexed_list() {
 }
 
 #[test]
-fn tuple_lvalue_with_aliased_indexed_tuple() {
+fn set_tuple_lvalue_with_aliased_indexed_tuple() {
     let source = r#"\
       var foo = (%false, 1, "2", {3})
       set (foo[1], foo[2]) = (4, "5")
@@ -256,7 +287,7 @@ fn tuple_lvalue_with_aliased_indexed_tuple() {
 }
 
 #[test]
-fn tuple_lvalue_with_aliased_indexed_list_of_tuples() {
+fn set_tuple_lvalue_with_aliased_indexed_list_of_tuples() {
     let source = r#"\
       var foo = {(0, 1), (2, 3), (4, 5)}
       set (foo[1][0], foo[2][1], foo[1][1]) = (6, 7, 8)
@@ -266,7 +297,7 @@ fn tuple_lvalue_with_aliased_indexed_list_of_tuples() {
 }
 
 #[test]
-fn tuple_lvalue_indexed() {
+fn set_tuple_lvalue_indexed() {
     let source = r#"\
       var foo = 0
       var bar = 2
@@ -277,7 +308,7 @@ fn tuple_lvalue_indexed() {
 }
 
 #[test]
-fn mixed_lvalue() {
+fn set_mixed_lvalue() {
     let source = r#"\
       var foo = {(0, {}), (1, {10}), (2, {20, 21})}
       var bar = 0
@@ -306,6 +337,17 @@ fn for_loop() {
       print "sum={}" %% sum
     "#;
     assert_eq!(compile_and_run(source), "1\n2\n3\n4\n\"sum=10\"\n");
+}
+
+#[test]
+fn for_loop_over_tuples() {
+    let source = r#"\
+      let tuples = {(1, (2, 3)), (4, (5, 6)), (7, (8, 9))}
+      for (first, (second, _)) <- tuples {
+        print first ** second
+      }
+    "#;
+    assert_eq!(compile_and_run(source), "1\n1024\n5764801\n");
 }
 
 //===========================================================================//

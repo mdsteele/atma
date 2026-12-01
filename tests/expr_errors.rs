@@ -105,12 +105,13 @@ fn interpolation_template_skipped_arg_index() {
 #[test]
 fn tuple_index_not_static() {
     let source = "(1, 2, 3)[PC]";
-    assert_matches!(expr_errors(source).as_slice(), [
-        ExprTypeError::TupleIndexNotStatic {
+    assert_matches!(
+        expr_errors(source).as_slice(),
+        [ExprTypeError::TupleIndexNotStatic {
             index_span: _,
-            reason: ExprNotStaticReason::Variable { span: _, name },
-        },
-    ] if &**name == "PC");
+            reason: ExprNotStaticReason::Register { span: _, name: "PC" },
+        }]
+    );
 }
 
 #[test]

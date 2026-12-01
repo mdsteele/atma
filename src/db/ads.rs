@@ -142,6 +142,10 @@ impl<W: Write> AdsEnvironment<W> {
                 });
             }
             AdsInstruction::Exit => return Ok(true),
+            AdsInstruction::ExpandTuple => {
+                let values = self.value_stack.pop().unwrap().unwrap_tuple();
+                self.value_stack.extend(values.iter().cloned());
+            }
             AdsInstruction::ExpandTupleRev => {
                 let values = self.value_stack.pop().unwrap().unwrap_tuple();
                 self.value_stack.extend(values.iter().rev().cloned());

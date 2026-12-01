@@ -5,7 +5,7 @@ use super::attrs::{
 use super::checksum::{ChecksumConfig, ChecksumRange};
 use super::env::ConfigTypeEnv;
 use super::error::{ConfigAttr, ConfigError, ConfigResult};
-use super::variable::ConfigVariableOr;
+use super::variable::{ConfigVarContextOr, ConfigVariableOr};
 use super::{
     AddrspaceConfig, ExportConfig, ImportConfig, LinkConfig, RegionConfig,
     SectionConfig,
@@ -14,7 +14,7 @@ use crate::addr::{Addr, Align, BitWidth, Range};
 use crate::error::{Errs, SrcCache, SrcSpan};
 use crate::expr::{
     ExprEvalError, ExprFunc, ExprFuncEvalError, ExprNotStaticReason,
-    ExprStatic, ExprType, ExprTypeError, ExprValue,
+    ExprStatic, ExprType, ExprTypeError, ExprValue, VarNotStaticContext,
 };
 use crate::obj::{ObjExpr, ObjExprOp, ObjSrcContext, ObjSrcLoc, ObjSrcParent};
 use crate::parse::{
@@ -350,7 +350,7 @@ impl<'a> ConfigBuilder<'a> {
             name: entry.id.name.clone(),
             name_loc: self.env.make_loc(entry.id.span),
             space: space.clone(),
-            address: addr,
+            address: addr.copied_without_context(),
         });
         self.env.add_export(entry.id, space, addr);
         errs.result()
@@ -394,13 +394,16 @@ impl<'a> ConfigBuilder<'a> {
         let (expr_type, value) = match errs.with(self.typecheck_expr(expr_ast))
         {
             (_, expr_type, Ok(static_value)) => {
-                (expr_type, ConfigVariableOr::Static(static_value))
+                (expr_type, ConfigVarContextOr::Static(static_value))
             }
             (expr, expr_type, Err(reason)) => {
                 errs.also(self.env.check_for_inevitable_eval_error(&reason));
-                let variable = ConfigVariableOr::new_variable(
+                let variable = ConfigVarContextOr::new_variable(
                     &mut self.config.variables,
                     expr,
+                    VarNotStaticContext::DefinitionNotStatic(Rc::new(
+                        reason.context(self.env.current_src_path()),
+                    )),
                 );
                 (expr_type, variable)
             }
@@ -541,14 +544,17 @@ impl<'a> ConfigBuilder<'a> {
             match attrs.size {
                 Some((_span, size)) => {
                     let value = ExprValue::Integer(BigInt::from(size));
-                    ConfigVariableOr::Static(value)
+                    ConfigVarContextOr::Static(value)
                 }
-                None => ConfigVariableOr::new_variable(
+                None => ConfigVarContextOr::new_variable(
                     &mut self.config.variables,
                     ObjExpr {
                         ops: vec![ObjExprOp::SectionSize(section_index)],
                         loc: name_loc.clone(),
                     },
+                    VarNotStaticContext::DeterminedAtLinkTime(
+                        name_loc.primary(),
+                    ),
                 ),
             },
         );
@@ -559,14 +565,17 @@ impl<'a> ConfigBuilder<'a> {
             match attrs.start {
                 Some(start) => {
                     let value = ExprValue::Integer(BigInt::from(start));
-                    ConfigVariableOr::Static(value)
+                    ConfigVarContextOr::Static(value)
                 }
-                None => ConfigVariableOr::new_variable(
+                None => ConfigVarContextOr::new_variable(
                     &mut self.config.variables,
                     ObjExpr {
                         ops: vec![ObjExprOp::SectionStart(section_index)],
                         loc: name_loc.clone(),
                     },
+                    VarNotStaticContext::DeterminedAtLinkTime(
+                        name_loc.primary(),
+                    ),
                 ),
             },
         );
@@ -649,7 +658,7 @@ impl<'a> ConfigBuilder<'a> {
                 entry_id.name.clone(),
                 self.env.make_loc(entry_id.span),
                 ExprType::Entity(Rc::from(entry_kind)),
-                ConfigVariableOr::Static(value),
+                ConfigVarContextOr::Static(value),
             );
             Ok(())
         }

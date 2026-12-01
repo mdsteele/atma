@@ -833,7 +833,7 @@ impl<'a, E: ExprEnv> ExprCompiler<'a, E> {
         self.ops.truncate(size);
         // Leave the expression's type on the type stack, but remove any static
         // value associated with it.
-        self.types.last_mut().unwrap().1 = Err(ExprNotStaticReason::Phantom);
+        self.types.last_mut().unwrap().1 = Err(ExprNotStaticReason::Fiat);
     }
 
     fn push_primitive_literal(&mut self, ty: ExprType, value: ExprValue) {

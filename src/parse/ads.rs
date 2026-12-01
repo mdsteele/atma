@@ -5,7 +5,7 @@ use super::atom::{
 };
 use super::error::ParseResult;
 use super::expr::ExprAst;
-use super::id::{DeclarationKind, IdentifierAst};
+use super::id::DeclarationKind;
 use super::lvalue::{AssignOpAst, LValueAst};
 use crate::lex::{Token, TokenValue};
 use chumsky::{self, IterParser, Parser};
@@ -46,18 +46,17 @@ impl AdsModuleAst {
 /// module.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdsStmtAst {
-    // TODO: Allow tuple/wildcard LValues in Declare and For statements
     /// Exits the script (with an optional error message) if the condition
     /// isn't met.
     Assert(ExprAst, Option<ExprAst>),
     /// Declares a constant or variable.
-    Declare(DeclarationKind, IdentifierAst, ExprAst),
+    Declare(DeclarationKind, LValueAst, ExprAst),
     /// Exits the script with an error message.
     Error(ExprAst),
     /// Exits the script sucessfully.
     Exit,
     /// Executes the loop once for each value in the sequence.
-    For(Option<IdentifierAst>, ExprAst, Vec<AdsStmtAst>),
+    For(LValueAst, ExprAst, Vec<AdsStmtAst>),
     /// Executes the first block if the expression is true, the second block
     /// otherwise.
     If(ExprAst, Vec<AdsStmtAst>, Vec<AdsStmtAst>),
@@ -91,11 +90,8 @@ impl AdsStmtAst {
                 .ignore_then(statement.repeated().collect::<Vec<_>>())
                 .then_ignore(symbol(TokenValue::BraceClose));
             let for_statement = keyword("for")
-                .ignore_then(
-                    IdentifierAst::parser()
-                        .then_ignore(symbol(TokenValue::ArrowLeft))
-                        .or_not(),
-                )
+                .ignore_then(LValueAst::parser())
+                .then_ignore(symbol(TokenValue::ArrowLeft))
                 .then(ExprAst::parser())
                 .then(stmt_block.clone())
                 .then_ignore(linebreak())
@@ -190,12 +186,11 @@ fn assert_statement<'a>() -> impl AtmaParser<'a, AdsStmtAst> {
 }
 
 fn declare_statement<'a>() -> impl AtmaParser<'a, AdsStmtAst> {
-    // TODO: Allow declaring a tuple of identifiers/wildcards.
     chumsky::prelude::choice((
         keyword("let").to(DeclarationKind::Let),
         keyword("var").to(DeclarationKind::Var),
     ))
-    .then(IdentifierAst::parser())
+    .then(LValueAst::parser())
     .then_ignore(symbol(TokenValue::Equals))
     .then(ExprAst::parser())
     .then_ignore(linebreak())
@@ -260,9 +255,12 @@ fn use_statement<'a>() -> impl AtmaParser<'a, AdsStmtAst> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdsModuleAst, AdsStmtAst, DeclarationKind};
+    use super::{AdsModuleAst, AdsStmtAst};
     use crate::error::SrcSpan;
-    use crate::parse::{ExprAst, ExprAstNode, IdentifierAst, IdentifierKind};
+    use crate::parse::{
+        CompoundIdAst, DeclarationKind, ExprAst, ExprAstNode, IdentifierAst,
+        IdentifierKind, LValueAst, LValueAstNode,
+    };
     use num_bigint::BigInt;
     use std::rc::Rc;
 
@@ -303,10 +301,15 @@ mod tests {
             read_statements("let foo = 42\n"),
             vec![AdsStmtAst::Declare(
                 DeclarationKind::Let,
-                IdentifierAst {
+                LValueAst {
                     span: SrcSpan::from_byte_range(4..7),
-                    name: Rc::from("foo"),
-                    kind: IdentifierKind::Standard,
+                    node: LValueAstNode::Variable(CompoundIdAst::new(vec![
+                        IdentifierAst {
+                            span: SrcSpan::from_byte_range(4..7),
+                            name: Rc::from("foo"),
+                            kind: IdentifierKind::Standard,
+                        }
+                    ])),
                 },
                 ExprAst {
                     span: SrcSpan::from_byte_range(10..12),

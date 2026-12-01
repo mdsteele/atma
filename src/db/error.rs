@@ -22,7 +22,7 @@ pub struct AdsSrcLoc {
 impl AdsSrcLoc {
     /// Returns the primary [`SrcLoc`] for `self`, ignoring any further
     /// context.
-    fn primary(&self) -> SrcLoc {
+    pub(super) fn primary(&self) -> SrcLoc {
         SrcLoc { path: self.context.path.clone(), span: self.span }
     }
 }

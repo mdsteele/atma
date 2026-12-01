@@ -3,6 +3,7 @@ use atma::error::StrSrcCache;
 use atma::expr::{ExprNotStaticReason, ExprType, ExprTypeError};
 use atma::parse::SymbolTable;
 use atma::system::SimSystem;
+use num_bigint::BigInt;
 use std::assert_matches;
 use std::rc::Rc;
 
@@ -30,8 +31,66 @@ fn ads_errors(source: &str) -> Vec<AdsError> {
 //===========================================================================//
 
 #[test]
+fn cannot_declare_builtin() {
+    let source = r#"
+    let %foo = 0
+    "#;
+    assert_matches!(ads_errors(source).as_slice(), [
+        AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::CannotDeclareBuiltin { name, .. },
+        }
+    ] if &**name == "%foo");
+}
+
+#[test]
+fn cannot_declare_compound_id() {
+    let source = r#"
+    let foo::bar = 0
+    "#;
+    assert_matches!(ads_errors(source).as_slice(), [
+        AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::CannotDeclareCompoundId { name, .. },
+        }
+    ] if &**name == "foo::bar");
+}
+
+#[test]
+fn cannot_declare_indexed_location() {
+    let source = r#"
+    let foo[0] = 0
+    "#;
+    assert_matches!(
+        ads_errors(source).as_slice(),
+        [AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::CannotDeclareIndexedLocation {
+                lvalue_span: _,
+            },
+        }]
+    );
+}
+
+#[test]
+fn cannot_declare_memory_location() {
+    let source = r#"
+    let [0] = 0
+    "#;
+    assert_matches!(
+        ads_errors(source).as_slice(),
+        [AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::CannotDeclareMemoryLocation {
+                lvalue_span: _,
+            },
+        }]
+    );
+}
+
+#[test]
 fn cannot_mutate_builtin() {
-    let source = r#"\
+    let source = r#"
     set %divx = %divf
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
@@ -41,7 +100,7 @@ fn cannot_mutate_builtin() {
 
 #[test]
 fn cannot_mutate_immutable_variable() {
-    let source = r#"\
+    let source = r#"
     let foo = 1
     set foo = 2
     "#;
@@ -52,7 +111,7 @@ fn cannot_mutate_immutable_variable() {
 
 #[test]
 fn expr_type_error() {
-    let source = r#"\
+    let source = r#"
     let foo = {1, 2, 3}#[0]
     ;;; There should be no additional errors for expressions using `foo`.
     assert foo
@@ -80,7 +139,7 @@ fn expr_type_error() {
 
 #[test]
 fn path_not_static() {
-    let source = r#"\
+    let source = r#"
     var foobar_path = "foo/bar.ads"
     use foobar_path
     "#;
@@ -94,7 +153,7 @@ fn path_not_static() {
 
 #[test]
 fn path_type_error() {
-    let source = r#"\
+    let source = r#"
     use 12345
     "#;
     assert_matches!(
@@ -105,7 +164,7 @@ fn path_type_error() {
 
 #[test]
 fn proc_not_static() {
-    let source = r#"\
+    let source = r#"
     var foo = "bar"
     with foo
     "#;
@@ -119,7 +178,7 @@ fn proc_not_static() {
 
 #[test]
 fn proc_type_error() {
-    let source = r#"\
+    let source = r#"
     with 12345
     "#;
     assert_matches!(
@@ -129,8 +188,68 @@ fn proc_type_error() {
 }
 
 #[test]
+fn tuple_declaration_mismatch_in_for_loop() {
+    let source = r#"
+    for (foo, bar, baz) <- {(1, 2), (3, 4)} { \\ }
+    "#;
+    assert_matches!(ads_errors(source).as_slice(), [
+        AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::TupleDeclarationMismatch {
+                lvalue_span: _,
+                num_lvalue_items: 3,
+                num_subexpr_items: 2,
+                full_expr_span: _,
+                full_expr_type,
+            },
+        }
+    ] if *full_expr_type == ExprType::List(Rc::new(
+        ExprType::Tuple(Rc::from(vec![ExprType::Integer, ExprType::Integer]))
+    )));
+}
+
+#[test]
+fn tuple_declaration_mismatch_in_let_statement() {
+    let source = r#"
+    let (foo, (bar, baz), _) = (1, (2, 3, 4, 5), 6)
+    "#;
+    assert_matches!(ads_errors(source).as_slice(), [
+        AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::TupleDeclarationMismatch {
+                lvalue_span: _,
+                num_lvalue_items: 2,
+                num_subexpr_items: 4,
+                full_expr_span: _,
+                full_expr_type,
+            },
+        }
+    ] if *full_expr_type == ExprType::Tuple(Rc::from(vec![
+        ExprType::Integer,
+        ExprType::Tuple(Rc::from(vec![ExprType::Integer; 4])),
+        ExprType::Integer,
+    ])));
+}
+
+#[test]
+fn tuple_declaration_mismatch_with_undefined_type() {
+    let source = r#"
+    let foo = ((1, 2), 3)[4]  ; This is an error, so foo has no defined type.
+    let (bar, baz) = foo      ; Therefore, we should report no error here.
+    set foo = (5, 6)          ; But this is still an error (foo is immutable).
+    "#;
+    assert_matches!(ads_errors(source).as_slice(), [
+        AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::TupleIndexOutOfRange { index_value, .. },
+        },
+        AdsError::CannotMutateImmutableVariable { name, .. },
+    ] if *index_value == BigInt::from(4) && &**name == "foo");
+}
+
+#[test]
 fn unknown_proc() {
-    let source = r#"\
+    let source = r#"
     with "no-such-proc"
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
@@ -140,7 +259,7 @@ fn unknown_proc() {
 
 #[test]
 fn unknown_variable() {
-    let source = r#"\
+    let source = r#"
     set foo = 1
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
@@ -150,7 +269,7 @@ fn unknown_variable() {
 
 #[test]
 fn wildcard_assign_op() {
-    let source = r#"\
+    let source = r#"
     set _ += 1
     "#;
     assert_matches!(

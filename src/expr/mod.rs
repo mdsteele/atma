@@ -18,7 +18,7 @@ pub(crate) use env::{ExprEnv, ExprOp};
 pub(crate) use error::ExprStatic;
 pub use error::{
     ExprEvalError, ExprNotStaticContext, ExprNotStaticReason, ExprTypeError,
-    ExprTypeResult,
+    ExprTypeResult, VarNotStaticContext,
 };
 pub use func::{ExprFunc, ExprFuncEvalError};
 pub(crate) use label::SubtractLabelsError;

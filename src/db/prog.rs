@@ -11,7 +11,7 @@ use crate::expr::{
 };
 use crate::parse::{
     AdsStmtAst, AssignOpAst, AssignOpKind, BreakpointAst, CompoundIdAst,
-    DeclarationKind, ExprAst, IdentifierAst, LValueAst, LValueAstNode,
+    DeclarationKind, ExprAst, IdentifierKind, LValueAst, LValueAstNode,
     SymbolTable,
 };
 use crate::system::SimSystem;
@@ -82,8 +82,8 @@ impl<'a> AdsCompiler<'a> {
             AdsStmtAst::Assert(pred_ast, message_ast) => {
                 self.compile_assert_statement(pred_ast, message_ast, out)
             }
-            AdsStmtAst::Declare(kind, id, expr_ast) => {
-                self.compile_declare_statement(kind, id, expr_ast, out)
+            AdsStmtAst::Declare(kind, lvalue, expr_ast) => {
+                self.compile_declare_statement(kind, lvalue, expr_ast, out)
             }
             AdsStmtAst::Error(expr_ast) => {
                 self.compile_error_statement(expr_ast, out)
@@ -92,8 +92,8 @@ impl<'a> AdsCompiler<'a> {
                 out.push(AdsInstruction::Exit);
                 Ok(())
             }
-            AdsStmtAst::For(opt_id, expr_ast, do_ast) => {
-                self.compile_for_statement(opt_id, expr_ast, do_ast, out)
+            AdsStmtAst::For(lvalue, expr_ast, do_ast) => {
+                self.compile_for_statement(lvalue, expr_ast, do_ast, out)
             }
             AdsStmtAst::If(pred_ast, then_ast, else_ast) => {
                 self.compile_if_statement(pred_ast, then_ast, else_ast, out)
@@ -166,18 +166,27 @@ impl<'a> AdsCompiler<'a> {
     fn compile_declare_statement(
         &mut self,
         kind: DeclarationKind,
-        id: IdentifierAst,
+        lvalue_ast: LValueAst,
         expr_ast: ExprAst,
         out: &mut Vec<AdsInstruction>,
     ) -> AdsResult<()> {
         let mut errs = Errs::<AdsError>::new();
+        let expr_span = expr_ast.span;
         let (expr_type, expr_static) =
             errs.with(self.compile_expr(expr_ast, out));
         let kind = match kind {
-            DeclarationKind::Let => AdsDeclKind::Immutable(expr_static),
+            DeclarationKind::Let => match expr_static {
+                Ok(value) => AdsDeclKind::Static(value),
+                Err(reason) => {
+                    let path = self.env.current_src_path();
+                    AdsDeclKind::Immutable(Rc::new(reason.context(path)))
+                }
+            },
             DeclarationKind::Var => AdsDeclKind::Mutable,
         };
-        self.env.add_declaration(kind, id, expr_type);
+        errs.also(self.declare_lvalue(
+            kind, lvalue_ast, expr_span, &expr_type, &expr_type, out,
+        ));
         errs.result()
     }
 
@@ -194,7 +203,7 @@ impl<'a> AdsCompiler<'a> {
 
     fn compile_for_statement(
         &mut self,
-        opt_id: Option<IdentifierAst>,
+        lvalue_ast: LValueAst,
         expr_ast: ExprAst,
         do_ast: Vec<AdsStmtAst>,
         out: &mut Vec<AdsInstruction>,
@@ -204,18 +213,19 @@ impl<'a> AdsCompiler<'a> {
         // Set up sequence to iterate over:
         let seq_var = self.env.add_internal_variable();
         let expr_span = expr_ast.span;
-        let var_type = match errs.with(self.compile_expr(expr_ast, out)).0 {
-            ExprType::List(item_type) => Rc::unwrap_or_clone(item_type),
-            ExprType::Bottom | ExprType::Undefined => ExprType::Undefined,
-            expr_type => {
+        let expr_type = errs.with(self.compile_expr(expr_ast, out)).0;
+        let var_type = match &expr_type {
+            ExprType::List(item_type) => Rc::as_ref(item_type),
+            ExprType::Bottom | ExprType::Undefined => &ExprType::Undefined,
+            _ => {
                 errs.push(AdsError::ExprTypeError {
                     context: self.env.current_src_context(),
                     error: ExprTypeError::CannotUseTypeAsIterator {
                         expr_span,
-                        expr_type,
+                        expr_type: expr_type.clone(),
                     },
                 });
-                ExprType::Undefined
+                &ExprType::Undefined
             }
         };
         // Set up index of iteration:
@@ -224,13 +234,7 @@ impl<'a> AdsCompiler<'a> {
         // Compile loop body:
         let mut do_stmts = Vec::<AdsInstruction>::new();
         self.env.push_scope();
-        if let Some(id) = opt_id {
-            let reason = ExprNotStaticReason::Variable {
-                span: id.span,
-                name: id.name.clone(),
-            };
-            let decl_kind = AdsDeclKind::Immutable(Err(reason));
-            self.env.add_declaration(decl_kind, id, var_type);
+        if !matches!(lvalue_ast.node, LValueAstNode::Wildcard) {
             do_stmts.push(AdsInstruction::GetValue(AdsFrameRef(0), seq_var));
             do_stmts.push(AdsInstruction::GetValue(AdsFrameRef(0), index_var));
             do_stmts.push(AdsInstruction::GetListIndex {
@@ -238,6 +242,14 @@ impl<'a> AdsCompiler<'a> {
                 list_span: SrcSpan::INTERNAL,
                 index_span: SrcSpan::INTERNAL,
             });
+            errs.also(self.declare_lvalue(
+                AdsDeclKind::LoopVar,
+                lvalue_ast,
+                expr_span,
+                &expr_type,
+                var_type,
+                &mut do_stmts,
+            ));
         }
         errs.also(self.compile_statements(do_ast, &mut do_stmts));
         self.env.pop_scope(&mut do_stmts);
@@ -1069,6 +1081,192 @@ impl<'a> AdsCompiler<'a> {
         (ExprType::Undefined, errs)
     }
 
+    fn declare_lvalue(
+        &mut self,
+        kind: AdsDeclKind,
+        lvalue_ast: LValueAst,
+        full_expr_span: SrcSpan,
+        full_expr_type: &ExprType,
+        subexpr_type: &ExprType,
+        out: &mut Vec<AdsInstruction>,
+    ) -> AdsResult<()> {
+        let mut decl =
+            LValueDecl { depth: 1, full_expr_span, full_expr_type, out };
+        let result = self.declare_lvalue_node(
+            kind,
+            lvalue_ast,
+            subexpr_type,
+            &mut decl,
+        );
+        debug_assert_eq!(decl.depth, 0);
+        result
+    }
+
+    fn declare_lvalue_node(
+        &mut self,
+        kind: AdsDeclKind,
+        lvalue_ast: LValueAst,
+        subexpr_type: &ExprType,
+        decl: &mut LValueDecl,
+    ) -> AdsResult<()> {
+        debug_assert!(decl.depth > 0);
+        match lvalue_ast.node {
+            LValueAstNode::Index(_base_ast, _bracket_span, _index_ast) => {
+                decl.depth -= 1;
+                Err(Errs::one(AdsError::ExprTypeError {
+                    context: self.env.current_src_context(),
+                    error: ExprTypeError::CannotDeclareIndexedLocation {
+                        lvalue_span: lvalue_ast.span,
+                    },
+                }))
+            }
+            LValueAstNode::Memory(_expr_ast) => {
+                decl.depth -= 1;
+                Err(Errs::one(AdsError::ExprTypeError {
+                    context: self.env.current_src_context(),
+                    error: ExprTypeError::CannotDeclareMemoryLocation {
+                        lvalue_span: lvalue_ast.span,
+                    },
+                }))
+            }
+            LValueAstNode::Tuple(item_asts) => self.declare_tuple_lvalue(
+                kind,
+                lvalue_ast.span,
+                item_asts,
+                subexpr_type,
+                decl,
+            ),
+            LValueAstNode::Variable(compound) => self.declare_variable_lvalue(
+                kind,
+                compound,
+                subexpr_type,
+                decl,
+            ),
+            LValueAstNode::Wildcard => self.declare_wildcard_lvalue(decl),
+        }
+    }
+
+    fn declare_tuple_lvalue(
+        &mut self,
+        kind: AdsDeclKind,
+        lvalue_span: SrcSpan,
+        item_asts: Vec<LValueAst>,
+        subexpr_type: &ExprType,
+        decl: &mut LValueDecl,
+    ) -> AdsResult<()> {
+        debug_assert!(decl.depth > 0);
+        let mut errs = Errs::<AdsError>::new();
+        let num_lvalue_items = item_asts.len();
+        let item_types: Result<Rc<[ExprType]>, usize> = match subexpr_type {
+            ExprType::Bottom | ExprType::Undefined => {
+                Ok(Rc::from(vec![subexpr_type.clone(); num_lvalue_items]))
+            }
+            ExprType::Tuple(item_types) => {
+                let num_subexpr_items = item_types.len();
+                if num_subexpr_items == num_lvalue_items {
+                    Ok(item_types.clone())
+                } else {
+                    Err(num_subexpr_items)
+                }
+            }
+            _ => Err(1),
+        };
+        let item_types = item_types.unwrap_or_else(|num_subexpr_items| {
+            errs.push(AdsError::ExprTypeError {
+                context: self.env.current_src_context(),
+                error: ExprTypeError::TupleDeclarationMismatch {
+                    lvalue_span,
+                    num_lvalue_items,
+                    num_subexpr_items,
+                    full_expr_span: decl.full_expr_span,
+                    full_expr_type: decl.full_expr_type.clone(),
+                },
+            });
+            Rc::from(vec![ExprType::Undefined; num_lvalue_items])
+        });
+        let item_kinds = match kind {
+            AdsDeclKind::Static(value) => value
+                .unwrap_tuple()
+                .iter()
+                .map(|value| AdsDeclKind::Static(value.clone()))
+                .collect(),
+            other => vec![other; num_lvalue_items],
+        };
+        if decl.depth > 1 {
+            decl.out.push(AdsInstruction::RotateValues(decl.depth, -1));
+            decl.out.push(AdsInstruction::ExpandTuple);
+            decl.depth -= 1;
+            decl.out.push(AdsInstruction::RotateValues(
+                num_lvalue_items + decl.depth,
+                num_lvalue_items as isize,
+            ));
+        } else {
+            decl.out.push(AdsInstruction::ExpandTuple);
+            decl.depth -= 1;
+        }
+        decl.depth += num_lvalue_items;
+        for ((item_kind, item_ast), item_type) in
+            item_kinds.into_iter().zip(item_asts).zip(item_types.iter())
+        {
+            errs.also(
+                self.declare_lvalue_node(item_kind, item_ast, item_type, decl),
+            );
+        }
+        errs.result()
+    }
+
+    fn declare_variable_lvalue(
+        &mut self,
+        kind: AdsDeclKind,
+        mut compound: CompoundIdAst,
+        subexpr_type: &ExprType,
+        decl: &mut LValueDecl,
+    ) -> AdsResult<()> {
+        debug_assert!(decl.depth > 0);
+        decl.depth -= 1;
+        if let Some(id) = compound.ids.pop()
+            && compound.ids.is_empty()
+        {
+            match id.kind {
+                IdentifierKind::Standard => {
+                    self.env.add_declaration(kind, id, subexpr_type.clone());
+                    Ok(())
+                }
+                IdentifierKind::Builtin => {
+                    Err(Errs::one(AdsError::ExprTypeError {
+                        context: self.env.current_src_context(),
+                        error: ExprTypeError::CannotDeclareBuiltin {
+                            name: id.name,
+                            lvalue_span: compound.span,
+                        },
+                    }))
+                }
+                IdentifierKind::Placeholder => unreachable!(),
+            }
+        } else {
+            Err(Errs::one(AdsError::ExprTypeError {
+                context: self.env.current_src_context(),
+                error: ExprTypeError::CannotDeclareCompoundId {
+                    name: compound.name,
+                    lvalue_span: compound.span,
+                },
+            }))
+        }
+    }
+
+    fn declare_wildcard_lvalue(
+        &mut self,
+        decl: &mut LValueDecl,
+    ) -> AdsResult<()> {
+        debug_assert!(decl.depth > 0);
+        if decl.depth > 1 {
+            decl.out.push(AdsInstruction::RotateValues(decl.depth, -1));
+        }
+        decl.out.push(AdsInstruction::PopValue);
+        decl.depth -= 1;
+        Ok(())
+    }
+
     fn make_loc(&self, span: SrcSpan) -> AdsSrcLoc {
         AdsSrcLoc { span, context: self.env.current_src_context() }
     }
@@ -1091,6 +1289,13 @@ impl<'a> AdsCompiler<'a> {
 }
 
 //===========================================================================//
+
+struct LValueDecl<'a> {
+    depth: usize,
+    full_expr_span: SrcSpan,
+    full_expr_type: &'a ExprType,
+    out: &'a mut Vec<AdsInstruction>,
+}
 
 struct LValueSink<'a> {
     /// The lvalue may optionally emit instructions here that should be

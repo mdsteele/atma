@@ -52,6 +52,10 @@ pub(crate) enum AdsInstruction {
     /// Exits the program successfully.
     Exit,
     /// Pops the top value from the value stack (which must be a tuple), and
+    /// pushes its elements onto the stack, such that the last element of the
+    /// tuple ends up as the top element on the stack.
+    ExpandTuple,
+    /// Pops the top value from the value stack (which must be a tuple), and
     /// pushes its elements onto the stack in reverse order, such that the
     /// first element of the tuple ends up as the top element on the stack.
     ExpandTupleRev,

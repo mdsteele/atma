@@ -105,6 +105,32 @@ pub enum ExprTypeError {
         /// call.
         func_type: ExprType,
     },
+    /// Tried to declare a new variable using a builtin name.
+    CannotDeclareBuiltin {
+        /// The builtin name.
+        name: Rc<str>,
+        /// The source code location where the builtin name was used as an
+        /// L-value.
+        lvalue_span: SrcSpan,
+    },
+    /// Tried to declare a new variable with a compound identifier.
+    CannotDeclareCompoundId {
+        /// The compound identifier name.
+        name: Rc<str>,
+        /// The source code location where the compound identifier was used as
+        /// an L-value.
+        lvalue_span: SrcSpan,
+    },
+    /// Tried to declare a new variable using a indexed L-value.
+    CannotDeclareIndexedLocation {
+        /// The source code span for the indexed L-value.
+        lvalue_span: SrcSpan,
+    },
+    /// Tried to declare a new variable using a memory location L-value.
+    CannotDeclareMemoryLocation {
+        /// The source code span for the memory location L-value.
+        lvalue_span: SrcSpan,
+    },
     /// Found an expression of invalid type being indexed into, as though it
     /// were a list or tuple.
     CannotIndexIntoType {
@@ -229,6 +255,26 @@ pub enum ExprTypeError {
         name: Rc<str>,
         /// The name of the architecture under which the name is reserved.
         arch: Rc<str>,
+    },
+    /// Tried to declare variables using a tuple L-value that doesn't match the
+    /// expression type.
+    TupleDeclarationMismatch {
+        /// The source code span for the mismatchd tuple L-value (which may be
+        /// only a part of the full L-value, e.g. if nested within another
+        /// tuple L-value).
+        lvalue_span: SrcSpan,
+        /// The number of items in the tuple L-value.
+        num_lvalue_items: usize,
+        /// The number of tuple itmes in the corresponding part of the
+        /// expression type (or 1, if the corresponding part of the expression
+        /// type isn't a tuple at all).
+        num_subexpr_items: usize,
+        /// The source code span for the full expression (not just the part
+        /// corresponding to this tuple L-value).
+        full_expr_span: SrcSpan,
+        /// The expression type for the full expression (not just the part
+        /// corresponding to this tuple L-value).
+        full_expr_type: ExprType,
     },
     /// Found a tuple indexing operation with a non-static index expression.
     TupleIndexNotStatic {
@@ -388,6 +434,34 @@ impl ExprTypeError {
                 SourceError::new(SrcLoc::new(path, func_span), message)
                     .with_primary_label(label)
             }
+            Self::CannotDeclareBuiltin { name, lvalue_span } => {
+                let message =
+                    format!("cannot use `{name}` as a variable name");
+                let note = "`%foo` names are reserved for builtins";
+                SourceError::new(SrcLoc::new(path, lvalue_span), message)
+                    .with_primary_label("")
+                    .with_note(note)
+            }
+            Self::CannotDeclareCompoundId { name, lvalue_span } => {
+                let message =
+                    format!("cannot declare compound identifier `{name}`");
+                let note = "Consider removing the double-colons";
+                SourceError::new(SrcLoc::new(path, lvalue_span), message)
+                    .with_primary_label("")
+                    .with_note(note)
+            }
+            Self::CannotDeclareIndexedLocation { lvalue_span } => {
+                let message =
+                    "cannot declare a new variable at an indexed location";
+                SourceError::new(SrcLoc::new(path, lvalue_span), message)
+                    .with_primary_label("")
+            }
+            Self::CannotDeclareMemoryLocation { lvalue_span } => {
+                let message =
+                    "cannot declare a new variable at a memory location";
+                SourceError::new(SrcLoc::new(path, lvalue_span), message)
+                    .with_primary_label("")
+            }
             Self::CannotIndexIntoType {
                 bracket_span,
                 indexed_span,
@@ -520,6 +594,23 @@ impl ExprTypeError {
                 );
                 SourceError::new(SrcLoc::new(path, span), message)
                     .with_primary_label("")
+            }
+            Self::TupleDeclarationMismatch {
+                lvalue_span,
+                num_lvalue_items,
+                num_subexpr_items,
+                full_expr_span,
+                full_expr_type,
+            } => {
+                let message = "mismatched declaration type";
+                let label1 = format!(
+                    "found {num_lvalue_items} items here, but expected \
+                     {num_subexpr_items}"
+                );
+                let label2 = format!("this has type {full_expr_type}");
+                SourceError::new(SrcLoc::new(path, lvalue_span), message)
+                    .with_primary_label(label1)
+                    .with_label(SrcLoc::new(path, full_expr_span), label2)
             }
             Self::TupleIndexNotStatic { index_span, reason } => {
                 let message = "tuple index must be static";
@@ -814,11 +905,11 @@ pub enum ExprNotStaticReason {
     /// Cannot statically evaluate the expression because the expression did
     /// not typecheck successfully.
     TypeError,
-    /// No need to statically evaluate the expression, because it is an
-    /// unreachable "phantom" expression that will never be evaluated and is
-    /// only relevant for typechecking (e.g. the untaken branch of a
-    /// conditional whose predicate boolean is statically known).
-    Phantom,
+    /// Used to make certain compiler-internal expressions non-static by fiat.
+    /// For example, this is used for "phantom" expressions that will never be
+    /// evaluated, and are only relevant for typechecking (e.g. the untaken
+    /// branch of a conditional whose predicate boolean is statically known).
+    Fiat,
     /// Cannot statically evaluate the expression because an evaluation error
     /// would occur.
     StaticEvalError {
@@ -834,12 +925,23 @@ pub enum ExprNotStaticReason {
         span: SrcSpan,
     },
     /// Cannot statically evaluate the expression because it depends on the
+    /// runtime contents of the simulated processor register.
+    Register {
+        /// The source code span where the register appears in the expression.
+        span: SrcSpan,
+        /// The name of the register.
+        name: &'static str,
+    },
+    /// Cannot statically evaluate the expression because it depends on the
     /// value of a non-static variable.
     Variable {
         /// The source code span where the variable appears in the expression.
         span: SrcSpan,
         /// The name of the variable.
         name: Rc<str>,
+        /// Additional context explaining the reason why the variable doesn't
+        /// have a static value.
+        context: VarNotStaticContext,
     },
 }
 
@@ -867,8 +969,8 @@ impl ExprNotStaticReason {
         match (&self, &other) {
             (ExprNotStaticReason::TypeError, _) => self,
             (_, ExprNotStaticReason::TypeError) => other,
-            (ExprNotStaticReason::Phantom, _) => self,
-            (_, ExprNotStaticReason::Phantom) => other,
+            (ExprNotStaticReason::Fiat, _) => self,
+            (_, ExprNotStaticReason::Fiat) => other,
             (ExprNotStaticReason::StaticEvalError { error }, _)
                 if error.is_inevitable() =>
             {
@@ -879,8 +981,10 @@ impl ExprNotStaticReason {
             {
                 other
             }
-            (ExprNotStaticReason::MemoryRead { .. }, _) => self,
-            (_, ExprNotStaticReason::MemoryRead { .. }) => other,
+            (ExprNotStaticReason::MemoryRead { .. }, _)
+            | (ExprNotStaticReason::Register { .. }, _) => self,
+            (_, ExprNotStaticReason::MemoryRead { .. })
+            | (_, ExprNotStaticReason::Register { .. }) => other,
             _ => self,
         }
     }
@@ -890,16 +994,19 @@ impl ExprNotStaticReason {
 
 /// A [`SourceContext`] to explain why a particular expression isn't considered
 /// static.
+#[derive(Clone, Debug)]
 pub struct ExprNotStaticContext {
-    path: Rc<str>,
-    reason: ExprNotStaticReason,
+    /// The path for the source code file that contains the expression.
+    pub path: Rc<str>,
+    /// The reason that the expression isn't static.
+    pub reason: ExprNotStaticReason,
 }
 
 impl SourceContext for ExprNotStaticContext {
     fn annotate(&self, error: SourceError) -> SourceError {
         match &self.reason {
             ExprNotStaticReason::TypeError => error,
-            ExprNotStaticReason::Phantom => error,
+            ExprNotStaticReason::Fiat => error,
             ExprNotStaticReason::StaticEvalError { error: eval_error } => {
                 let eval_error =
                     eval_error.clone().to_source_error(&self.path);
@@ -920,12 +1027,64 @@ impl SourceContext for ExprNotStaticContext {
                     .fold(error, |e, note| e.with_note(note))
             }
             ExprNotStaticReason::MemoryRead { span } => {
-                let label = "...because it reads from runtime memory";
+                let label = "...because it reads memory at runtime";
                 error.with_label(SrcLoc::new(&self.path, *span), label)
             }
-            ExprNotStaticReason::Variable { span, name } => {
-                let label = format!("...because `{name}` isn't static");
+            ExprNotStaticReason::Register { span, name } => {
+                let label = format!(
+                    "...because it reads the {name} register at runtime"
+                );
                 error.with_label(SrcLoc::new(&self.path, *span), label)
+            }
+            ExprNotStaticReason::Variable { span, name, context } => {
+                let label = format!("...because `{name}` isn't static");
+                error
+                    .with_label(SrcLoc::new(&self.path, *span), label)
+                    .with_context(context)
+            }
+        }
+    }
+}
+
+//===========================================================================//
+
+/// A [`SourceContext`] to explain why a particular variable doesn't have a
+/// static value.
+#[derive(Clone, Debug)]
+pub enum VarNotStaticContext {
+    /// The variable was defined to be equal to an expression that is itself
+    /// not static.
+    DefinitionNotStatic(Rc<ExprNotStaticContext>),
+    /// The variable is a special builtin whose value won't be determined until
+    /// link time.  The `SrcLoc` indicates the declaration from which this
+    /// associated builtin was derived.
+    DeterminedAtLinkTime(SrcLoc),
+    /// The variable was declared to be mutable at run time, so it doesn't have
+    /// a single known static value.  The `SrcLoc` indicates where the variable
+    /// was declared.
+    MutableAtRunTime(SrcLoc),
+    /// The variable is a loop variable whose value changes at run time.  The
+    /// `SrcLoc` indicates where the variable was declared.
+    RuntimeLoopVariable(SrcLoc),
+}
+
+impl SourceContext for VarNotStaticContext {
+    fn annotate(&self, error: SourceError) -> SourceError {
+        match self {
+            Self::DefinitionNotStatic(context) => {
+                error.with_context(Rc::as_ref(context))
+            }
+            Self::DeterminedAtLinkTime(loc) => {
+                let label = "...because its value is determined at link time";
+                error.with_label(loc.clone(), label)
+            }
+            Self::MutableAtRunTime(loc) => {
+                let label = "...because it's mutable at run time";
+                error.with_label(loc.clone(), label)
+            }
+            Self::RuntimeLoopVariable(loc) => {
+                let label = "...because it's a runtime loop variable";
+                error.with_label(loc.clone(), label)
             }
         }
     }

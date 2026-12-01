@@ -1,6 +1,6 @@
 use super::builtin::make_config_builtin_values;
 use super::error::{ConfigError, ConfigResult};
-use super::variable::ConfigVariableOr;
+use super::variable::ConfigVarContextOr;
 use crate::addr::Addr;
 use crate::error::{Errs, SrcSpan};
 use crate::expr::{
@@ -19,7 +19,7 @@ use std::rc::Rc;
 pub(super) struct ConfigDecl {
     pub id_loc: ObjSrcLoc,
     pub var_type: ExprType,
-    pub value: ConfigVariableOr<ExprValue>,
+    pub value: ConfigVarContextOr<ExprValue>,
 }
 
 //===========================================================================//
@@ -42,6 +42,10 @@ impl ConfigTypeEnv {
             imports: HashMap::new(),
             variables: HashMap::new(),
         }
+    }
+
+    pub fn current_src_path(&self) -> &Rc<str> {
+        &self.context_stack.last().unwrap().path
     }
 
     pub fn current_src_context(&self) -> Rc<ObjSrcContext> {
@@ -79,7 +83,7 @@ impl ConfigTypeEnv {
         name: Rc<str>,
         id_loc: ObjSrcLoc,
         var_type: ExprType,
-        value: ConfigVariableOr<ExprValue>,
+        value: ConfigVarContextOr<ExprValue>,
     ) {
         self.variables.insert(name, ConfigDecl { id_loc, var_type, value });
     }
@@ -92,7 +96,7 @@ impl ConfigTypeEnv {
         &mut self,
         id: IdentifierAst,
         space: Rc<str>,
-        address: ConfigVariableOr<Addr>,
+        address: ConfigVarContextOr<Addr>,
     ) {
         let loc = self.make_loc(id.span);
         self.exports.insert(id.name.clone(), loc.clone());
@@ -122,7 +126,7 @@ impl ConfigTypeEnv {
                 offset: BigInt::ZERO,
             },
         };
-        let value = ConfigVariableOr::Static(ExprValue::Label(label));
+        let value = ConfigVarContextOr::Static(ExprValue::Label(label));
         self.add_declaration(id.name, loc, ExprType::Label, value);
     }
 
@@ -178,14 +182,15 @@ impl ExprEnv for ConfigTypeEnv {
     ) -> ExprTypeResult<(Self::Op, ExprType, ExprStatic)> {
         if let Some(decl) = self.variables.get(name) {
             let (op, expr_static) = match &decl.value {
-                &ConfigVariableOr::Variable(index) => {
+                ConfigVarContextOr::Variable(index, context) => {
                     let reason = ExprNotStaticReason::Variable {
                         span,
                         name: name.clone(),
+                        context: context.clone(),
                     };
-                    (ObjExprOp::GetValue(index), Err(reason))
+                    (ObjExprOp::GetValue(*index), Err(reason))
                 }
-                ConfigVariableOr::Static(value) => {
+                ConfigVarContextOr::Static(value) => {
                     (ObjExprOp::Push(value.clone()), Ok(value.clone()))
                 }
             };
