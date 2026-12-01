@@ -1019,9 +1019,12 @@ impl<'a> AdsCompiler<'a> {
     ) -> (ExprType, Errs<AdsError>) {
         let mut errs = Errs::<AdsError>::new();
         let Some(variable) = self.env.get_variable(&compound.name) else {
-            errs.push(AdsError::UnknownVariable {
-                name: compound.name,
-                loc: self.make_loc(compound.span),
+            errs.push(AdsError::ExprTypeError {
+                context: self.env.current_src_context(),
+                error: ExprTypeError::UnknownIdentifier {
+                    name: compound.name,
+                    span: compound.span,
+                },
             });
             return (ExprType::Undefined, errs);
         };

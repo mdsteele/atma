@@ -263,7 +263,10 @@ fn unknown_variable() {
     set foo = 1
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
-        AdsError::UnknownVariable { name, .. },
+        AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::UnknownIdentifier { name, .. },
+        }
     ] if &**name == "foo");
 }
 

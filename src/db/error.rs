@@ -174,13 +174,6 @@ pub enum AdsError {
         /// The list of processor names that do exist in the simulated system.
         valid_procs: Vec<Rc<str>>,
     },
-    /// Tried to modify a variable that was never declared.
-    UnknownVariable {
-        /// The name of the undeclared variable.
-        name: Rc<str>,
-        /// The source code location for the unknown variable name.
-        loc: AdsSrcLoc,
-    },
     /// Tried to assign an expression of one type to an lvalue of a different
     /// type.
     VariableTypeError {
@@ -293,13 +286,6 @@ impl AdsError {
                     .with_primary_label("")
                     .with_context(&*expr_loc.context)
                     .with_note(note)
-            }
-            Self::UnknownVariable { name, loc } => {
-                let message = format!("no such variable: `{name}`");
-                let label = "this was never declared";
-                SourceError::new(loc.primary(), message)
-                    .with_primary_label(label)
-                    .with_context(&*loc.context)
             }
             Self::VariableTypeError {
                 expr_loc,

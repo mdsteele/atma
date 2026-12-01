@@ -635,7 +635,7 @@ impl ExprTypeError {
             }
             Self::UnknownIdentifier { span, name } => {
                 let message = format!("unknown identifier: `{name}`");
-                let label = "this identifier was never declared";
+                let label = "this was never declared";
                 SourceError::new(SrcLoc::new(path, span), message)
                     .with_primary_label(label)
             }

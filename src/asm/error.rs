@@ -363,13 +363,6 @@ pub enum AsmError {
         /// The source code location for the name.
         loc: ObjSrcLoc,
     },
-    /// Tried to modify a variable that was never declared.
-    UnknownVariable {
-        /// The name of the undeclared variable.
-        name: Rc<str>,
-        /// The source code location for the unknown variable name.
-        loc: ObjSrcLoc,
-    },
     /// Found a macro invocation with no matching macro definition.
     UnmatchedMacroInvocation {
         /// The name of the macro.
@@ -775,13 +768,6 @@ impl AsmError {
             }
             Self::UnknownStruct { name, loc } => {
                 let message = format!("no such struct: `{name}`");
-                let label = "this was never declared";
-                SourceError::new(loc.primary(), message)
-                    .with_primary_label(label)
-                    .with_context(&*loc.context)
-            }
-            Self::UnknownVariable { name, loc } => {
-                let message = format!("no such variable: `{name}`");
                 let label = "this was never declared";
                 SourceError::new(loc.primary(), message)
                     .with_primary_label(label)

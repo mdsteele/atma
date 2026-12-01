@@ -693,7 +693,10 @@ fn set_variable_unknown() {
     .SET foo = %false
     "#;
     assert_matches!(asm_errors(source).as_slice(), [
-        AsmError::UnknownVariable { name, .. },
+        AsmError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::UnknownIdentifier { name, .. },
+        }
     ] if &**name == "foo");
 }
 

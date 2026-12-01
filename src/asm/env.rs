@@ -569,9 +569,12 @@ impl AsmTypeEnv {
                 }
             }
         } else {
-            Err(Errs::one(AsmError::UnknownVariable {
-                name: lvalue.name,
-                loc: self.make_loc(lvalue.span),
+            Err(Errs::one(AsmError::ExprTypeError {
+                context: self.current_src_context(),
+                error: ExprTypeError::UnknownIdentifier {
+                    name: lvalue.name,
+                    span: lvalue.span,
+                },
             }))
         }
     }
