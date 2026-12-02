@@ -18,7 +18,8 @@ use crate::expr::{
 };
 use crate::obj::{ObjExpr, ObjExprOp, ObjSrcContext, ObjSrcLoc, ObjSrcParent};
 use crate::parse::{
-    ExprAst, IdentifierAst, LinkAssertAst, LinkBlockAst, LinkConfigAst,
+    CompoundIdAst, ExprAst, IdentifierAst, IdentifierKind, LValueAst,
+    LValueAstNode, LinkAssertAst, LinkBlockAst, LinkConfigAst,
     LinkDirectiveAst, LinkEntryAst,
 };
 use num_bigint::BigInt;
@@ -84,7 +85,9 @@ impl<'a> ConfigBuilder<'a> {
             }
             LinkDirectiveAst::Exports(block) => self.visit_exports_dir(block),
             LinkDirectiveAst::Import(ids) => self.visit_import_dir(ids),
-            LinkDirectiveAst::Let(id, expr) => self.visit_let_dir(id, expr),
+            LinkDirectiveAst::Let(lvalue, expr) => {
+                self.visit_let_dir(lvalue, expr)
+            }
             LinkDirectiveAst::Regions(block) => self.visit_regions_dir(block),
             LinkDirectiveAst::Sections(block) => {
                 self.visit_sections_dir(block)
@@ -387,10 +390,11 @@ impl<'a> ConfigBuilder<'a> {
 
     fn visit_let_dir(
         &mut self,
-        id_ast: IdentifierAst,
+        lvalue_ast: LValueAst,
         expr_ast: ExprAst,
     ) -> ConfigResult<()> {
         let mut errs = Errs::<ConfigError>::new();
+        let expr_span = expr_ast.span;
         let (expr_type, value) = match errs.with(self.typecheck_expr(expr_ast))
         {
             (_, expr_type, Ok(static_value)) => {
@@ -408,12 +412,9 @@ impl<'a> ConfigBuilder<'a> {
                 (expr_type, variable)
             }
         };
-        self.env.add_declaration(
-            id_ast.name.clone(),
-            self.env.make_loc(id_ast.span),
-            expr_type,
-            value,
-        );
+        errs.also(self.declare_lvalue(
+            lvalue_ast, expr_span, &expr_type, &expr_type, value,
+        ));
         errs.result()
     }
 
@@ -661,6 +662,169 @@ impl<'a> ConfigBuilder<'a> {
                 ConfigVarContextOr::Static(value),
             );
             Ok(())
+        }
+    }
+
+    fn declare_lvalue(
+        &mut self,
+        lvalue_ast: LValueAst,
+        full_expr_span: SrcSpan,
+        full_expr_type: &ExprType,
+        subexpr_type: &ExprType,
+        subexpr_value: ConfigVarContextOr<ExprValue>,
+    ) -> ConfigResult<()> {
+        match lvalue_ast.node {
+            LValueAstNode::Index(_base_ast, _bracket_span, _index_ast) => {
+                Err(Errs::one(ConfigError::ExprTypeError {
+                    context: self.env.current_src_context(),
+                    error: ExprTypeError::CannotDeclareIndexedLocation {
+                        lvalue_span: lvalue_ast.span,
+                    },
+                }))
+            }
+            LValueAstNode::Memory(_expr_ast) => {
+                Err(Errs::one(ConfigError::ExprTypeError {
+                    context: self.env.current_src_context(),
+                    error: ExprTypeError::CannotDeclareMemoryLocation {
+                        lvalue_span: lvalue_ast.span,
+                    },
+                }))
+            }
+            LValueAstNode::Tuple(item_asts) => self.declare_tuple_lvalue(
+                lvalue_ast.span,
+                item_asts,
+                full_expr_span,
+                full_expr_type,
+                subexpr_type,
+                subexpr_value,
+            ),
+            LValueAstNode::Variable(compound) => self.declare_variable_lvalue(
+                compound,
+                subexpr_type,
+                subexpr_value,
+            ),
+            LValueAstNode::Wildcard => Ok(()),
+        }
+    }
+
+    fn declare_tuple_lvalue(
+        &mut self,
+        lvalue_span: SrcSpan,
+        item_asts: Vec<LValueAst>,
+        full_expr_span: SrcSpan,
+        full_expr_type: &ExprType,
+        subexpr_type: &ExprType,
+        subexpr_value: ConfigVarContextOr<ExprValue>,
+    ) -> ConfigResult<()> {
+        let mut errs = Errs::<ConfigError>::new();
+        let num_lvalue_items = item_asts.len();
+        let item_types: Result<Rc<[ExprType]>, usize> = match subexpr_type {
+            ExprType::Bottom | ExprType::Undefined => {
+                Ok(Rc::from(vec![subexpr_type.clone(); num_lvalue_items]))
+            }
+            ExprType::Tuple(item_types) => {
+                let num_subexpr_items = item_types.len();
+                if num_subexpr_items == num_lvalue_items {
+                    Ok(item_types.clone())
+                } else {
+                    Err(num_subexpr_items)
+                }
+            }
+            _ => Err(1),
+        };
+        let item_types = item_types.unwrap_or_else(|num_subexpr_items| {
+            errs.push(ConfigError::ExprTypeError {
+                context: self.env.current_src_context(),
+                error: ExprTypeError::TupleDeclarationMismatch {
+                    lvalue_span,
+                    num_lvalue_items,
+                    num_subexpr_items,
+                    full_expr_span,
+                    full_expr_type: full_expr_type.clone(),
+                },
+            });
+            Rc::from(vec![ExprType::Undefined; num_lvalue_items])
+        });
+        let item_values = match subexpr_value {
+            ConfigVarContextOr::Variable(var_index, context) => (0
+                ..num_lvalue_items)
+                .map(|item_index| {
+                    ConfigVarContextOr::new_variable(
+                        &mut self.config.variables,
+                        ObjExpr {
+                            ops: vec![
+                                ObjExprOp::GetValue(var_index),
+                                ObjExprOp::TupleItem(item_index),
+                            ],
+                            loc: self.env.make_loc(lvalue_span),
+                        },
+                        context.clone(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            ConfigVarContextOr::Static(ExprValue::Tuple(items)) => items
+                .iter()
+                .map(|value| ConfigVarContextOr::Static(value.clone()))
+                .collect(),
+            ConfigVarContextOr::Static(_) => {
+                // Wrong type; an error has already been reported, so just use
+                // placeholder values here.
+                let placeholder = ConfigVarContextOr::Static(ExprValue::FALSE);
+                vec![placeholder; num_lvalue_items]
+            }
+        };
+        for ((item_ast, item_type), item_value) in
+            item_asts.into_iter().zip(item_types.iter()).zip(item_values)
+        {
+            errs.also(self.declare_lvalue(
+                item_ast,
+                full_expr_span,
+                full_expr_type,
+                item_type,
+                item_value,
+            ));
+        }
+        errs.result()
+    }
+
+    fn declare_variable_lvalue(
+        &mut self,
+        mut compound: CompoundIdAst,
+        subexpr_type: &ExprType,
+        subexpr_value: ConfigVarContextOr<ExprValue>,
+    ) -> ConfigResult<()> {
+        if let Some(id) = compound.ids.pop()
+            && compound.ids.is_empty()
+        {
+            match id.kind {
+                IdentifierKind::Standard => {
+                    self.env.add_declaration(
+                        id.name.clone(),
+                        self.env.make_loc(id.span),
+                        subexpr_type.clone(),
+                        subexpr_value,
+                    );
+                    Ok(())
+                }
+                IdentifierKind::Builtin => {
+                    Err(Errs::one(ConfigError::ExprTypeError {
+                        context: self.env.current_src_context(),
+                        error: ExprTypeError::CannotDeclareBuiltin {
+                            name: id.name,
+                            lvalue_span: compound.span,
+                        },
+                    }))
+                }
+                IdentifierKind::Placeholder => unreachable!(),
+            }
+        } else {
+            Err(Errs::one(ConfigError::ExprTypeError {
+                context: self.env.current_src_context(),
+                error: ExprTypeError::CannotDeclareCompoundId {
+                    name: compound.name,
+                    lvalue_span: compound.span,
+                },
+            }))
         }
     }
 

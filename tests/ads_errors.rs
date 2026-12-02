@@ -232,6 +232,26 @@ fn tuple_declaration_mismatch_in_let_statement() {
 }
 
 #[test]
+fn tuple_declaration_mismatch_with_non_tuple() {
+    let source = r#"
+    let (foo, bar) = 3
+    "#;
+    assert_matches!(
+        ads_errors(source).as_slice(),
+        [AdsError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::TupleDeclarationMismatch {
+                lvalue_span: _,
+                num_lvalue_items: 2,
+                num_subexpr_items: 1,
+                full_expr_span: _,
+                full_expr_type: ExprType::Integer,
+            },
+        }]
+    );
+}
+
+#[test]
 fn tuple_declaration_mismatch_with_undefined_type() {
     let source = r#"
     let foo = ((1, 2), 3)[4]  ; This is an error, so foo has no defined type.

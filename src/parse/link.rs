@@ -7,6 +7,7 @@ use super::attr::AttributeAst;
 use super::error::ParseResult;
 use super::expr::ExprAst;
 use super::id::IdentifierAst;
+use super::lvalue::LValueAst;
 use crate::error::SrcSpan;
 use crate::lex::TokenValue;
 use chumsky::{self, IterParser, Parser};
@@ -55,7 +56,7 @@ pub enum LinkDirectiveAst {
     /// An `.IMPORT` directive.
     Import(Vec<IdentifierAst>),
     /// A `.LET` directive.
-    Let(IdentifierAst, ExprAst),
+    Let(LValueAst, ExprAst),
     /// A `.REGIONS` directive block.
     Regions(LinkBlockAst),
     /// A `.SECTIONS` directive block.
@@ -85,7 +86,7 @@ impl LinkDirectiveAst {
             .then_ignore(linebreak())
             .map(LinkDirectiveAst::Import);
         let let_dir = directive(".LET")
-            .ignore_then(IdentifierAst::parser())
+            .ignore_then(LValueAst::parser())
             .then_ignore(symbol(TokenValue::Equals))
             .then(ExprAst::parser())
             .then_ignore(linebreak())

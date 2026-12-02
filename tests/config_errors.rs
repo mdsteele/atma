@@ -25,7 +25,7 @@ fn config_errors(source: &str) -> Vec<ConfigError> {
 
 #[test]
 fn assertion_condition_type_error() {
-    let source = r#"\
+    let source = r#"
     .ASSERT 42
     "#;
     assert_matches!(
@@ -42,7 +42,7 @@ fn assertion_condition_type_error() {
 
 #[test]
 fn assertion_message_type_error() {
-    let source = r#"\
+    let source = r#"
     .ASSERT %true, 42
     "#;
     assert_matches!(
@@ -59,7 +59,7 @@ fn assertion_message_type_error() {
 
 #[test]
 fn assertion_statically_failed() {
-    let source = r#"\
+    let source = r#"
     .ASSERT %false
     "#;
     assert_matches!(config_errors(source).as_slice(), [
@@ -75,7 +75,7 @@ fn assertion_statically_failed() {
 
 #[test]
 fn attr_type_error() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=%true
     }
@@ -92,7 +92,7 @@ fn attr_type_error() {
 
 #[test]
 fn bottom_entity_attr() {
-    let source = r#"\
+    let source = r#"
     .REGIONS {
         RAM: space=%error("foobar"), start=$0000, size=$1000
     }
@@ -113,7 +113,7 @@ fn bottom_entity_attr() {
 
 #[test]
 fn bottom_int_attr() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=%error("foobar")
     }
@@ -134,7 +134,7 @@ fn bottom_int_attr() {
 
 #[test]
 fn duplicate_attr_name() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16, bits=16
     }
@@ -150,7 +150,7 @@ fn duplicate_attr_name() {
 
 #[test]
 fn duplicate_entry_name() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16
         CPU: bits=16
@@ -163,7 +163,7 @@ fn duplicate_entry_name() {
 
 #[test]
 fn duplicate_export() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16
     }
@@ -179,7 +179,7 @@ fn duplicate_export() {
 
 #[test]
 fn export_imported_symbol() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16
     }
@@ -195,7 +195,7 @@ fn export_imported_symbol() {
 
 #[test]
 fn invalid_alignment_value() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16
     }
@@ -218,7 +218,7 @@ fn invalid_alignment_value() {
 
 #[test]
 fn invalid_attr_name() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16, foobar=17
     }
@@ -234,7 +234,7 @@ fn invalid_attr_name() {
 
 #[test]
 fn invalid_checksum_format_attr() {
-    let source = r#"\
+    let source = r#"
     .CHECKSUMS {
         HeaderChecksum: sum={"u8"}, unit="foobar"
     }
@@ -250,7 +250,7 @@ fn invalid_checksum_format_attr() {
 
 #[test]
 fn missing_attr() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: fill=$ff
     }
@@ -266,7 +266,7 @@ fn missing_attr() {
 
 #[test]
 fn mutually_exclusive_checksum_attrs() {
-    let source = r#"\
+    let source = r#"
     .CHECKSUMS {
         HeaderChecksum: sum={"u8"}, start=0, size=$4000, end=$8000
     }
@@ -283,7 +283,7 @@ fn mutually_exclusive_checksum_attrs() {
 
 #[test]
 fn mutually_exclusive_section_attrs() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16
     }
@@ -315,7 +315,7 @@ fn mutually_exclusive_section_attrs() {
 
 #[test]
 fn non_static_attr() {
-    let source = r#"\
+    let source = r#"
     .IMPORT Foo
     .IMPORT Bar
     .ADDRSPACES {
@@ -336,7 +336,7 @@ fn non_static_attr() {
 
 #[test]
 fn out_of_range_attr() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=99
     }
@@ -352,7 +352,7 @@ fn out_of_range_attr() {
 
 #[test]
 fn parse_error() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES (
         CPU: bits=16
     )
@@ -365,7 +365,7 @@ fn parse_error() {
 
 #[test]
 fn path_not_static_error() {
-    let source = r#"\
+    let source = r#"
     .IMPORT Foo
     .USE &Foo == 0 ? "bar.alc" : "baz.alc"
     "#;
@@ -382,7 +382,7 @@ fn path_not_static_error() {
 
 #[test]
 fn path_type_error() {
-    let source = r#"\
+    let source = r#"
     .USE %true
     "#;
     assert_matches!(
@@ -393,7 +393,7 @@ fn path_type_error() {
 
 #[test]
 fn region_range_overflow() {
-    let source = r#"\
+    let source = r#"
     .ADDRSPACES {
         CPU: bits=16
     }
@@ -413,6 +413,26 @@ fn region_range_overflow() {
           && u64::from(*start) == 0xc000
           && u128::from(*size) == 0x8000)
           && *bit_width == BitWidth::SIXTEEN);
+}
+
+#[test]
+fn tuple_declaration_mismatch() {
+    let source = r#"
+    .LET (foo, bar, baz) = 7
+    "#;
+    assert_matches!(
+        config_errors(source).as_slice(),
+        [ConfigError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::TupleDeclarationMismatch {
+                lvalue_span: _,
+                num_lvalue_items: 3,
+                num_subexpr_items: 1,
+                full_expr_span: _,
+                full_expr_type: ExprType::Integer,
+            },
+        }]
+    );
 }
 
 //===========================================================================//

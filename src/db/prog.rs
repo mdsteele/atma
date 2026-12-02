@@ -1188,11 +1188,15 @@ impl<'a> AdsCompiler<'a> {
             Rc::from(vec![ExprType::Undefined; num_lvalue_items])
         });
         let item_kinds = match kind {
-            AdsDeclKind::Static(value) => value
-                .unwrap_tuple()
+            AdsDeclKind::Static(ExprValue::Tuple(items)) => items
                 .iter()
                 .map(|value| AdsDeclKind::Static(value.clone()))
                 .collect(),
+            AdsDeclKind::Static(_) => {
+                // Wrong type; an error has already been reported, so just use
+                // placeholder values here.
+                vec![AdsDeclKind::Static(ExprValue::FALSE); num_lvalue_items]
+            }
             other => vec![other; num_lvalue_items],
         };
         if decl.depth > 1 {

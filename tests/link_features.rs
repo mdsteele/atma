@@ -158,4 +158,47 @@ fn section_labels() {
     );
 }
 
+#[test]
+fn tuple_declaration_static() {
+    let config = r#"
+    .ADDRSPACES { \\ CPU: bits=16, fill=0 \\ }
+    .REGIONS { \\ MAIN: space=CPU, start=0, size=8 \\ }
+    .LET (start, size, _) = (2, 5, 7)
+    .SECTIONS { \\ CODE: region=MAIN, start=start, size=size, fill=3 \\ }
+    "#;
+    assert_eq!(
+        &binary_data(link_binary(config, &[])),
+        &[0, 0, 3, 3, 3, 3, 3, 0]
+    );
+}
+
+#[test]
+fn tuple_declaration_variable() {
+    let asm0 = r#"
+    .SECTION "CODE", align=4
+        .u8 7, 8, 9
+    .END
+    "#;
+    let asm1 = r#"
+    .SECTION "SUM"
+    .EXPORT Sum: .reserve .u8
+    .END
+    "#;
+    let config = r#"
+    .ADDRSPACES { \\ CPU: bits=16 \\ }
+    .REGIONS { \\ MAIN: space=CPU, start=0, size=8 \\ }
+    .SECTIONS region=MAIN {
+      SUM: start=0, size=1, fill=$ff
+      CODE:  ; alignment forced to 4 by chunk alignment
+    }
+    .LET (start, _, end) = (CODE::%start, CODE::%size, \
+                            CODE::%start + CODE::%size)
+    .CHECKSUMS { \\ Sum: sum="u8", unit="u8", start=start, end=end \\ }
+    "#;
+    assert_eq!(
+        &binary_data(link_binary(config, &[asm0, asm1])),
+        &[24, 0, 0, 0, 7, 8, 9, 0]
+    );
+}
+
 //===========================================================================//
