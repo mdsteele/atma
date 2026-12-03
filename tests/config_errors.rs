@@ -1,7 +1,7 @@
 use atma::addr::{AlignTryFromError, BitWidth};
 use atma::expr::{
-    ExprEvalError, ExprFuncEvalError, ExprNotStaticReason, ExprType,
-    ExprTypeError,
+    DeclareError, ExprEvalError, ExprFuncEvalError, ExprNotStaticReason,
+    ExprType, ExprTypeError,
 };
 use atma::link::{ConfigAttr, ConfigEntryKind, ConfigError, LinkConfig};
 use num_bigint::BigInt;
@@ -422,9 +422,9 @@ fn tuple_declaration_mismatch() {
     "#;
     assert_matches!(
         config_errors(source).as_slice(),
-        [ConfigError::ExprTypeError {
+        [ConfigError::DeclareError {
             context: _,
-            error: ExprTypeError::TupleDeclarationMismatch {
+            error: DeclareError::TupleDeclarationMismatch {
                 lvalue_span: _,
                 num_lvalue_items: 3,
                 num_subexpr_items: 1,

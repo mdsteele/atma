@@ -105,32 +105,6 @@ pub enum ExprTypeError {
         /// call.
         func_type: ExprType,
     },
-    /// Tried to declare a new variable using a builtin name.
-    CannotDeclareBuiltin {
-        /// The builtin name.
-        name: Rc<str>,
-        /// The source code location where the builtin name was used as an
-        /// L-value.
-        lvalue_span: SrcSpan,
-    },
-    /// Tried to declare a new variable with a compound identifier.
-    CannotDeclareCompoundId {
-        /// The compound identifier name.
-        name: Rc<str>,
-        /// The source code location where the compound identifier was used as
-        /// an L-value.
-        lvalue_span: SrcSpan,
-    },
-    /// Tried to declare a new variable using a indexed L-value.
-    CannotDeclareIndexedLocation {
-        /// The source code span for the indexed L-value.
-        lvalue_span: SrcSpan,
-    },
-    /// Tried to declare a new variable using a memory location L-value.
-    CannotDeclareMemoryLocation {
-        /// The source code span for the memory location L-value.
-        lvalue_span: SrcSpan,
-    },
     /// Found an expression of invalid type being indexed into, as though it
     /// were a list or tuple.
     CannotIndexIntoType {
@@ -255,26 +229,6 @@ pub enum ExprTypeError {
         name: Rc<str>,
         /// The name of the architecture under which the name is reserved.
         arch: Rc<str>,
-    },
-    /// Tried to declare variables using a tuple L-value that doesn't match the
-    /// expression type.
-    TupleDeclarationMismatch {
-        /// The source code span for the mismatchd tuple L-value (which may be
-        /// only a part of the full L-value, e.g. if nested within another
-        /// tuple L-value).
-        lvalue_span: SrcSpan,
-        /// The number of items in the tuple L-value.
-        num_lvalue_items: usize,
-        /// The number of tuple itmes in the corresponding part of the
-        /// expression type (or 1, if the corresponding part of the expression
-        /// type isn't a tuple at all).
-        num_subexpr_items: usize,
-        /// The source code span for the full expression (not just the part
-        /// corresponding to this tuple L-value).
-        full_expr_span: SrcSpan,
-        /// The expression type for the full expression (not just the part
-        /// corresponding to this tuple L-value).
-        full_expr_type: ExprType,
     },
     /// Found a tuple indexing operation with a non-static index expression.
     TupleIndexNotStatic {
@@ -434,34 +388,6 @@ impl ExprTypeError {
                 SourceError::new(SrcLoc::new(path, func_span), message)
                     .with_primary_label(label)
             }
-            Self::CannotDeclareBuiltin { name, lvalue_span } => {
-                let message =
-                    format!("cannot use `{name}` as a variable name");
-                let note = "`%foo` names are reserved for builtins";
-                SourceError::new(SrcLoc::new(path, lvalue_span), message)
-                    .with_primary_label("")
-                    .with_note(note)
-            }
-            Self::CannotDeclareCompoundId { name, lvalue_span } => {
-                let message =
-                    format!("cannot declare compound identifier `{name}`");
-                let note = "Consider removing the double-colons";
-                SourceError::new(SrcLoc::new(path, lvalue_span), message)
-                    .with_primary_label("")
-                    .with_note(note)
-            }
-            Self::CannotDeclareIndexedLocation { lvalue_span } => {
-                let message =
-                    "cannot declare a new variable at an indexed location";
-                SourceError::new(SrcLoc::new(path, lvalue_span), message)
-                    .with_primary_label("")
-            }
-            Self::CannotDeclareMemoryLocation { lvalue_span } => {
-                let message =
-                    "cannot declare a new variable at a memory location";
-                SourceError::new(SrcLoc::new(path, lvalue_span), message)
-                    .with_primary_label("")
-            }
             Self::CannotIndexIntoType {
                 bracket_span,
                 indexed_span,
@@ -594,23 +520,6 @@ impl ExprTypeError {
                 );
                 SourceError::new(SrcLoc::new(path, span), message)
                     .with_primary_label("")
-            }
-            Self::TupleDeclarationMismatch {
-                lvalue_span,
-                num_lvalue_items,
-                num_subexpr_items,
-                full_expr_span,
-                full_expr_type,
-            } => {
-                let message = "mismatched declaration type";
-                let label1 = format!(
-                    "found {num_lvalue_items} items here, but expected \
-                     {num_subexpr_items}"
-                );
-                let label2 = format!("this has type {full_expr_type}");
-                SourceError::new(SrcLoc::new(path, lvalue_span), message)
-                    .with_primary_label(label1)
-                    .with_label(SrcLoc::new(path, full_expr_span), label2)
             }
             Self::TupleIndexNotStatic { index_span, reason } => {
                 let message = "tuple index must be static";

@@ -2,7 +2,7 @@ use crate::error::{
     Errs, SourceContext, SourceError, SrcCacheError, SrcLoc, SrcSpan,
 };
 use crate::expr::{
-    ExprEvalError, ExprNotStaticReason, ExprType, ExprTypeError,
+    DeclareError, ExprEvalError, ExprNotStaticReason, ExprType, ExprTypeError,
 };
 use crate::parse::ParseError;
 use std::io;
@@ -110,6 +110,13 @@ pub enum AdsError {
         name: Rc<str>,
         /// The source code location where the symbol was used as an lvalue.
         lvalue_loc: AdsSrcLoc,
+    },
+    /// Failed to declare one or more variables.
+    DeclareError {
+        /// The context that the declaration appeared within.
+        context: Rc<AdsSrcContext>,
+        /// The declaration error.
+        error: DeclareError,
     },
     /// An expression failed to typecheck.
     ExprTypeError {
@@ -222,6 +229,9 @@ impl AdsError {
                 SourceError::new(lvalue_loc.primary(), message)
                     .with_primary_label(label)
                     .with_context(&*lvalue_loc.context)
+            }
+            Self::DeclareError { context, error } => {
+                error.to_source_error(&context.path).with_context(&*context)
             }
             Self::ExprTypeError { context, error } => {
                 error.to_source_error(&context.path).with_context(&*context)

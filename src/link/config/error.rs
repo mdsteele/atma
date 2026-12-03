@@ -2,7 +2,7 @@ use super::checksum::ChecksumFormat;
 use crate::addr::{Addr, Align, AlignTryFromError, BitWidth, Size};
 use crate::error::{Errs, SourceError, SrcCacheError, SrcLoc, SrcSpan};
 use crate::expr::{
-    ExprEvalError, ExprNotStaticReason, ExprType, ExprTypeError,
+    DeclareError, ExprEvalError, ExprNotStaticReason, ExprType, ExprTypeError,
 };
 use crate::obj::{ObjSrcContext, ObjSrcLoc};
 use crate::parse::ParseError;
@@ -30,6 +30,13 @@ pub enum ConfigError {
         expr_type: ExprType,
         /// The permissible types for the expression.
         valid_types: Vec<ExprType>,
+    },
+    /// Failed to declare one or more variables.
+    DeclareError {
+        /// The context that the declaration appeared within.
+        context: Rc<ObjSrcContext>,
+        /// The declaration error.
+        error: DeclareError,
     },
     /// A config entry was given two attributes with the same name.
     DuplicateAttrName {
@@ -233,6 +240,9 @@ impl ConfigError {
                 SourceError::new(expr_loc.primary(), message)
                     .with_primary_label(label)
                     .with_context(&*expr_loc.context)
+            }
+            Self::DeclareError { context, error } => {
+                error.to_source_error(&context.path).with_context(&*context)
             }
             Self::DuplicateAttrName {
                 entry_name,

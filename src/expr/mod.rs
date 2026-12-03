@@ -3,6 +3,7 @@
 mod binop;
 mod builtin;
 mod check;
+mod declare;
 mod env;
 mod error;
 mod func;
@@ -14,6 +15,8 @@ mod value;
 pub(crate) use binop::ExprBinOp;
 pub(crate) use builtin::make_global_builtin_values;
 pub(crate) use check::ExprCompiler;
+pub(crate) use declare::DeclareEnv;
+pub use declare::{DeclareError, DeclareResult};
 pub(crate) use env::{ExprEnv, ExprOp};
 pub(crate) use error::ExprStatic;
 pub use error::{

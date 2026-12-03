@@ -1,6 +1,6 @@
 use atma::db::{AdsEnvironment, AdsError};
 use atma::error::StrSrcCache;
-use atma::expr::{ExprNotStaticReason, ExprType, ExprTypeError};
+use atma::expr::{DeclareError, ExprNotStaticReason, ExprType, ExprTypeError};
 use atma::parse::SymbolTable;
 use atma::system::SimSystem;
 use num_bigint::BigInt;
@@ -36,9 +36,9 @@ fn cannot_declare_builtin() {
     let %foo = 0
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
-        AdsError::ExprTypeError {
+        AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::CannotDeclareBuiltin { name, .. },
+            error: DeclareError::CannotDeclareBuiltin { name, .. },
         }
     ] if &**name == "%foo");
 }
@@ -49,9 +49,9 @@ fn cannot_declare_compound_id() {
     let foo::bar = 0
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
-        AdsError::ExprTypeError {
+        AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::CannotDeclareCompoundId { name, .. },
+            error: DeclareError::CannotDeclareCompoundId { name, .. },
         }
     ] if &**name == "foo::bar");
 }
@@ -63,9 +63,9 @@ fn cannot_declare_indexed_location() {
     "#;
     assert_matches!(
         ads_errors(source).as_slice(),
-        [AdsError::ExprTypeError {
+        [AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::CannotDeclareIndexedLocation {
+            error: DeclareError::CannotDeclareIndexedLocation {
                 lvalue_span: _,
             },
         }]
@@ -79,9 +79,9 @@ fn cannot_declare_memory_location() {
     "#;
     assert_matches!(
         ads_errors(source).as_slice(),
-        [AdsError::ExprTypeError {
+        [AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::CannotDeclareMemoryLocation {
+            error: DeclareError::CannotDeclareMemoryLocation {
                 lvalue_span: _,
             },
         }]
@@ -193,9 +193,9 @@ fn tuple_declaration_mismatch_in_for_loop() {
     for (foo, bar, baz) <- {(1, 2), (3, 4)} { \\ }
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
-        AdsError::ExprTypeError {
+        AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::TupleDeclarationMismatch {
+            error: DeclareError::TupleDeclarationMismatch {
                 lvalue_span: _,
                 num_lvalue_items: 3,
                 num_subexpr_items: 2,
@@ -214,9 +214,9 @@ fn tuple_declaration_mismatch_in_let_statement() {
     let (foo, (bar, baz), _) = (1, (2, 3, 4, 5), 6)
     "#;
     assert_matches!(ads_errors(source).as_slice(), [
-        AdsError::ExprTypeError {
+        AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::TupleDeclarationMismatch {
+            error: DeclareError::TupleDeclarationMismatch {
                 lvalue_span: _,
                 num_lvalue_items: 2,
                 num_subexpr_items: 4,
@@ -238,9 +238,9 @@ fn tuple_declaration_mismatch_with_non_tuple() {
     "#;
     assert_matches!(
         ads_errors(source).as_slice(),
-        [AdsError::ExprTypeError {
+        [AdsError::DeclareError {
             context: _,
-            error: ExprTypeError::TupleDeclarationMismatch {
+            error: DeclareError::TupleDeclarationMismatch {
                 lvalue_span: _,
                 num_lvalue_items: 2,
                 num_subexpr_items: 1,
