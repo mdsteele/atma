@@ -1,7 +1,7 @@
 use crate::addr::{Align, AlignTryFromError};
 use crate::error::{Errs, SourceError, SrcCacheError};
 use crate::expr::{
-    ExprEvalError, ExprNotStaticReason, ExprType, ExprTypeError,
+    DeclareError, ExprEvalError, ExprNotStaticReason, ExprType, ExprTypeError,
 };
 use crate::obj::{ObjSrcContext, ObjSrcLoc};
 use crate::parse::ParseError;
@@ -117,6 +117,13 @@ pub enum AsmError {
         byte_range_loc: ObjSrcLoc,
         /// The number of values in the byte range.
         byte_range_len: u32,
+    },
+    /// Failed to declare one or more variables.
+    DeclareError {
+        /// The context that the declaration appeared within.
+        context: Rc<ObjSrcContext>,
+        /// The declaration error.
+        error: DeclareError,
     },
     /// A static directive attribute had a non-static expression.
     DirectiveExprNotStatic {
@@ -515,6 +522,9 @@ impl AsmError {
                     .with_primary_label(label1)
                     .with_label(byte_range_loc.primary(), label2)
                     .with_context(&*char_range_loc.context)
+            }
+            Self::DeclareError { context, error } => {
+                error.to_source_error(&context.path).with_context(&*context)
             }
             Self::DirectiveExprNotStatic {
                 directive,

@@ -24,11 +24,13 @@ pub use atom::Language;
 pub use attr::AttributeAst;
 pub use error::{ParseError, ParseResult};
 pub use expr::{BinOpAst, ExprAst, ExprAstNode, HereLabelKind, UnOpAst};
-pub use id::{CompoundIdAst, DeclarationKind, IdentifierAst, IdentifierKind};
+pub use id::{CompoundIdAst, IdentifierAst, IdentifierKind};
 pub use link::{
     LinkAssertAst, LinkBlockAst, LinkConfigAst, LinkDirectiveAst, LinkEntryAst,
 };
-pub use lvalue::{AssignOpAst, AssignOpKind, LValueAst, LValueAstNode};
+pub use lvalue::{
+    AssignOpAst, AssignOpKind, DeclarationKind, LValueAst, LValueAstNode,
+};
 pub use symbols::{SymbolEntry, SymbolTable};
 
 //===========================================================================//

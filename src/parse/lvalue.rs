@@ -7,6 +7,17 @@ use chumsky::{self, ConfigParser, IterParser, Parser};
 
 //===========================================================================//
 
+/// The kind of variable declaration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclarationKind {
+    /// Declares a new immutable variable.
+    Let,
+    /// Declares a new mutable variable.
+    Var,
+}
+
+//===========================================================================//
+
 /// The abstract syntax tree for an assignment operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AssignOpAst {

@@ -108,6 +108,18 @@ fn compound_id_for_named_scope() {
 }
 
 #[test]
+fn declare_tuple_lvalue() {
+    let source = r#"\
+    .LET (foo, _, bar) = (1, 2, 3)
+    .SECTION "TEST"
+        .u8 foo
+        .u8 bar
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![1, 3]]);
+}
+
+#[test]
 fn elsewhere_chunk() {
     let source = r#"\
     .SECTION "TEST"

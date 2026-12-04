@@ -5,7 +5,8 @@ use super::atom::{
 };
 use super::error::ParseResult;
 use super::expr::ExprAst;
-use super::id::{DeclarationKind, IdentifierAst};
+use super::id::IdentifierAst;
+use super::lvalue::{DeclarationKind, LValueAst};
 use crate::addr::Size;
 use crate::error::SrcSpan;
 use crate::lex::{Token, TokenValue};
@@ -423,32 +424,30 @@ impl AsmDataTypeAst {
 
 //===========================================================================//
 
-/// The abstract syntax tree for a contanst or variable definition in an
-/// assembly file.
+/// The abstract syntax tree for a variable declaration in an assembly file.
 #[derive(Clone, Debug)]
 pub struct AsmDeclareAst {
-    /// The kind of declaration.
+    /// The kind of declaration (mutable or immutable).
     pub kind: DeclarationKind,
-    /// The name of the constant/variable.
-    pub id: IdentifierAst,
-    /// The expression to be assigned to the constant/variable.
+    /// The L-value to declare.
+    pub lvalue: LValueAst,
+    /// The expression to be assigned to the variable.
     pub expression: ExprAst,
 }
 
 impl AsmDeclareAst {
     fn parser<'a>() -> impl AtmaParser<'a, Self> {
-        // TODO: Allow declaring a tuple of identifiers/wildcards.
         chumsky::prelude::choice((
             directive(".LET").to(DeclarationKind::Let),
             directive(".VAR").to(DeclarationKind::Var),
         ))
-        .then(IdentifierAst::parser())
+        .then(LValueAst::parser())
         .then_ignore(symbol(TokenValue::Equals))
         .then(ExprAst::parser())
         .then_ignore(linebreak())
-        .map(|((kind, id), expression)| Self {
+        .map(|((kind, lvalue), expression)| Self {
             kind,
-            id,
+            lvalue,
             expression,
         })
     }
@@ -967,6 +966,7 @@ impl AsmRelType {
 #[derive(Clone, Debug)]
 pub struct AsmRepeatAst {
     /// The optional loop variable.
+    // TODO: Use an LValueAst here.
     pub id: Option<IdentifierAst>,
     /// The expression to repeat over.
     pub expression: ExprAst,

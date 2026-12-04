@@ -16,7 +16,7 @@ pub(crate) use binop::ExprBinOp;
 pub(crate) use builtin::make_global_builtin_values;
 pub(crate) use check::ExprCompiler;
 pub(crate) use declare::DeclareEnv;
-pub use declare::{DeclareError, DeclareResult};
+pub use declare::DeclareError;
 pub(crate) use env::{ExprEnv, ExprOp};
 pub(crate) use error::ExprStatic;
 pub use error::{

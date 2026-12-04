@@ -13,7 +13,7 @@ use super::{
 use crate::addr::{Addr, Align, BitWidth, Range};
 use crate::error::{Errs, SrcCache, SrcSpan};
 use crate::expr::{
-    DeclareEnv, ExprEvalError, ExprFunc, ExprFuncEvalError,
+    DeclareEnv, DeclareError, ExprEvalError, ExprFunc, ExprFuncEvalError,
     ExprNotStaticReason, ExprStatic, ExprType, ExprTypeError, ExprValue,
     VarNotStaticContext,
 };
@@ -412,17 +412,9 @@ impl<'a> ConfigBuilder<'a> {
                 (expr_type, variable)
             }
         };
-        errs.also(
-            self.declare_lvalue(
-                lvalue_ast, expr_span, &expr_type, &expr_type, value,
-            )
-            .map_err(|errs| {
-                errs.map(|error| ConfigError::DeclareError {
-                    context: self.env.current_src_context(),
-                    error,
-                })
-            }),
-        );
+        errs.also(self.declare_lvalue(
+            lvalue_ast, expr_span, &expr_type, &expr_type, value,
+        ));
         errs.result()
     }
 
@@ -750,33 +742,38 @@ impl<'a> ConfigBuilder<'a> {
 }
 
 impl<'a> DeclareEnv for ConfigBuilder<'a> {
-    type DeclKind = ConfigVarContextOr<ExprValue>;
+    type DeclData = ConfigVarContextOr<ExprValue>;
+    type Error = ConfigError;
 
-    fn consume_lvalue_error(&mut self) {}
+    fn wrap_declare_error(&self, error: DeclareError) -> Self::Error {
+        let context = self.env.current_src_context();
+        ConfigError::DeclareError { context, error }
+    }
 
-    fn consume_lvalue_variable(
+    fn consume_wildcard_decl(&mut self) {}
+
+    fn consume_variable_decl(
         &mut self,
         id: IdentifierAst,
         expr_type: ExprType,
-        kind: Self::DeclKind,
-    ) {
+        value: ConfigVarContextOr<ExprValue>,
+    ) -> ConfigResult<()> {
         self.env.add_declaration(
             id.name.clone(),
             self.env.make_loc(id.span),
             expr_type,
-            kind,
+            value,
         );
+        Ok(())
     }
 
-    fn consume_lvalue_wildcard(&mut self) {}
-
-    fn expand_lvalue_tuple(
+    fn expand_tuple_decl_data(
         &mut self,
         lvalue_span: SrcSpan,
         num_lvalue_items: usize,
-        tuple_kind: Self::DeclKind,
-    ) -> Vec<Self::DeclKind> {
-        match tuple_kind {
+        tuple_value: ConfigVarContextOr<ExprValue>,
+    ) -> Vec<ConfigVarContextOr<ExprValue>> {
+        match tuple_value {
             ConfigVarContextOr::Variable(var_index, context) => (0
                 ..num_lvalue_items)
                 .map(|item_index| {
@@ -793,10 +790,14 @@ impl<'a> DeclareEnv for ConfigBuilder<'a> {
                     )
                 })
                 .collect::<Vec<_>>(),
-            ConfigVarContextOr::Static(ExprValue::Tuple(items)) => items
-                .iter()
-                .map(|value| ConfigVarContextOr::Static(value.clone()))
-                .collect(),
+            ConfigVarContextOr::Static(ExprValue::Tuple(items))
+                if items.len() == num_lvalue_items =>
+            {
+                items
+                    .iter()
+                    .map(|value| ConfigVarContextOr::Static(value.clone()))
+                    .collect()
+            }
             ConfigVarContextOr::Static(_) => {
                 // Wrong type; an error has already been reported, so just use
                 // placeholder values here.

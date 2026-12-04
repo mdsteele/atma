@@ -95,7 +95,7 @@ impl AsmTypeEnv {
         }
     }
 
-    fn add_declaration(
+    fn try_add_declaration(
         &mut self,
         kind: AsmDeclKind,
         id: &IdentifierAst,
@@ -127,7 +127,7 @@ impl AsmTypeEnv {
         value: AsmDeclValue,
     ) -> AsmResult<()> {
         self.verify_not_builtin_or_reserved(id)?;
-        self.add_declaration(AsmDeclKind::Fixed, id, expr_type, value)
+        self.try_add_declaration(AsmDeclKind::Fixed, id, expr_type, value)
     }
 
     pub fn declare_enum_values(
@@ -142,7 +142,7 @@ impl AsmTypeEnv {
         };
         let expr_type = ExprType::List(Rc::from(ExprType::Integer));
         let value = AsmDeclValue::Static(ExprValue::List(Rc::from(values)));
-        self.add_declaration(AsmDeclKind::Fixed, &id, expr_type, value)
+        self.try_add_declaration(AsmDeclKind::Fixed, &id, expr_type, value)
     }
 
     pub fn declare_variable(
@@ -157,7 +157,7 @@ impl AsmTypeEnv {
             DeclarationKind::Let => AsmDeclKind::Rebindable,
             DeclarationKind::Var => AsmDeclKind::Settable,
         };
-        self.add_declaration(asm_decl_kind, id, expr_type, value)
+        self.try_add_declaration(asm_decl_kind, id, expr_type, value)
     }
 
     pub fn reassign_variable(&mut self, name: Rc<str>, value: AsmDeclValue) {
@@ -1224,6 +1224,18 @@ enum AsmDeclKind {
 pub(super) enum AsmDeclValue {
     Static(ExprValue),
     Variable(usize, ExprNotStaticReason),
+}
+
+impl AsmDeclValue {
+    pub(super) fn new_variable(
+        vars: &mut Vec<ObjExpr>,
+        expr: ObjExpr,
+        reason: ExprNotStaticReason,
+    ) -> Self {
+        let index = vars.len();
+        vars.push(expr);
+        Self::Variable(index, reason)
+    }
 }
 
 //===========================================================================//

@@ -5,8 +5,7 @@ use super::atom::{
 };
 use super::error::ParseResult;
 use super::expr::ExprAst;
-use super::id::DeclarationKind;
-use super::lvalue::{AssignOpAst, LValueAst};
+use super::lvalue::{AssignOpAst, DeclarationKind, LValueAst};
 use crate::lex::{Token, TokenValue};
 use chumsky::{self, IterParser, Parser};
 

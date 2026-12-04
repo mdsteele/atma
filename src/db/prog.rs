@@ -6,8 +6,8 @@ use super::inst::{AdsFrameRef, AdsInstruction};
 use crate::bus::WatchKind;
 use crate::error::{Errs, SrcCache, SrcSpan};
 use crate::expr::{
-    DeclareEnv, ExprBinOp, ExprNotStaticReason, ExprStatic, ExprType,
-    ExprTypeError, ExprUnOp, ExprValue,
+    DeclareEnv, DeclareError, ExprBinOp, ExprNotStaticReason, ExprStatic,
+    ExprType, ExprTypeError, ExprUnOp, ExprValue,
 };
 use crate::parse::{
     AdsStmtAst, AssignOpAst, AssignOpKind, BreakpointAst, CompoundIdAst,
@@ -1102,12 +1102,7 @@ impl<'a> AdsCompiler<'a> {
             kind,
         );
         debug_assert_eq!(decl.depth, 0);
-        result.map_err(|errs| {
-            errs.map(|error| AdsError::DeclareError {
-                context: self.env.current_src_context(),
-                error,
-            })
-        })
+        result
     }
 
     fn make_loc(&self, span: SrcSpan) -> AdsSrcLoc {
@@ -1140,25 +1135,15 @@ struct LValueDecl<'a, 'b> {
 }
 
 impl<'a, 'b> DeclareEnv for LValueDecl<'a, 'b> {
-    type DeclKind = AdsDeclKind;
+    type DeclData = AdsDeclKind;
+    type Error = AdsError;
 
-    fn consume_lvalue_error(&mut self) {
-        debug_assert!(self.depth > 0);
-        self.depth -= 1;
+    fn wrap_declare_error(&self, error: DeclareError) -> Self::Error {
+        let context = self.env.current_src_context();
+        AdsError::DeclareError { context, error }
     }
 
-    fn consume_lvalue_variable(
-        &mut self,
-        id: IdentifierAst,
-        expr_type: ExprType,
-        kind: Self::DeclKind,
-    ) {
-        debug_assert!(self.depth > 0);
-        self.depth -= 1;
-        self.env.add_declaration(kind, id, expr_type);
-    }
-
-    fn consume_lvalue_wildcard(&mut self) {
+    fn consume_wildcard_decl(&mut self) {
         debug_assert!(self.depth > 0);
         if self.depth > 1 {
             self.out.push(AdsInstruction::RotateValues(self.depth, -1));
@@ -1167,12 +1152,26 @@ impl<'a, 'b> DeclareEnv for LValueDecl<'a, 'b> {
         self.depth -= 1;
     }
 
-    fn expand_lvalue_tuple(
+    fn consume_variable_decl(
+        &mut self,
+        id: IdentifierAst,
+        expr_type: ExprType,
+        kind: AdsDeclKind,
+    ) -> AdsResult<()> {
+        debug_assert!(self.depth > 0);
+        self.depth -= 1;
+        // TODO: Require that the variable name is not a register/PC in *any*
+        // arch in the simulated system.
+        self.env.add_declaration(kind, id, expr_type);
+        Ok(())
+    }
+
+    fn expand_tuple_decl_data(
         &mut self,
         _lvalue_span: SrcSpan,
         num_lvalue_items: usize,
-        tuple_kind: Self::DeclKind,
-    ) -> Vec<Self::DeclKind> {
+        tuple_kind: AdsDeclKind,
+    ) -> Vec<AdsDeclKind> {
         debug_assert!(self.depth > 0);
         if self.depth > 1 {
             self.out.push(AdsInstruction::RotateValues(self.depth, -1));
@@ -1188,10 +1187,14 @@ impl<'a, 'b> DeclareEnv for LValueDecl<'a, 'b> {
         }
         self.depth += num_lvalue_items;
         match tuple_kind {
-            AdsDeclKind::Static(ExprValue::Tuple(items)) => items
-                .iter()
-                .map(|value| AdsDeclKind::Static(value.clone()))
-                .collect(),
+            AdsDeclKind::Static(ExprValue::Tuple(items))
+                if items.len() == num_lvalue_items =>
+            {
+                items
+                    .iter()
+                    .map(|value| AdsDeclKind::Static(value.clone()))
+                    .collect()
+            }
             AdsDeclKind::Static(_) => {
                 // Wrong type; an error has already been reported, so just use
                 // placeholder values here.

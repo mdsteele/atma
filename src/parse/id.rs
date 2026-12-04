@@ -9,17 +9,6 @@ use std::rc::Rc;
 
 //===========================================================================//
 
-/// The kind of variable declaration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeclarationKind {
-    /// Declares a new constant.
-    Let,
-    /// Declares a new variable.
-    Var,
-}
-
-//===========================================================================//
-
 /// Kinds of identifiers that can appear in an abstract syntax tree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IdentifierKind {
