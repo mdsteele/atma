@@ -3,9 +3,10 @@ use crate::error::{Errs, SrcSpan};
 use crate::lex::{Token, TokenValue};
 use crate::obj::{ObjSrcContext, ObjSrcLoc};
 use crate::parse::{
-    AsmAssertAst, AsmIntDataAst, AsmInvokeAst, AsmLabelAst, AsmMacroArgAst,
-    AsmMacroAst, AsmRelAddrAst, AsmRepeatAst, AsmStmtAst, CompoundIdAst,
-    ExprAst, ExprAstNode, IdentifierAst, IdentifierKind, Language,
+    AsmAssertAst, AsmDeclareAst, AsmIntDataAst, AsmInvokeAst, AsmLabelAst,
+    AsmMacroArgAst, AsmMacroAst, AsmRelAddrAst, AsmRepeatAst, AsmSetAst,
+    AsmStmtAst, AsmStrDataAst, CompoundIdAst, ExprAst, ExprAstNode,
+    IdentifierAst, IdentifierKind, LValueAst, LValueAstNode, Language,
     ParseResult,
 };
 use std::collections::{HashMap, HashSet};
@@ -170,6 +171,10 @@ impl<'a> MacroBuilder<'a> {
                     errs.also(self.scan_expression(message));
                 }
             }
+            AsmStmtAst::Declare(declare) => {
+                errs.also(self.scan_lvalue(&declare.lvalue));
+                errs.also(self.scan_expression(&declare.expression));
+            }
             AsmStmtAst::Import(id) => {
                 errs.also(
                     self.scan_identifier(id, PlaceholderKind::Identifier),
@@ -202,13 +207,23 @@ impl<'a> MacroBuilder<'a> {
                 errs.also(self.scan_expression(&rel_addr.base_expr));
             }
             AsmStmtAst::Repeat(repeat) => {
-                if let Some(id) = &repeat.id {
-                    errs.also(
-                        self.scan_identifier(id, PlaceholderKind::Identifier),
-                    );
+                if let Some(lvalue) = &repeat.lvalue {
+                    errs.also(self.scan_lvalue(lvalue));
                 }
                 errs.also(self.scan_expression(&repeat.expression));
                 errs.also(self.scan_statements(&repeat.body));
+            }
+            AsmStmtAst::Set(stmt) => {
+                errs.also(
+                    self.scan_identifier(
+                        &stmt.id,
+                        PlaceholderKind::Identifier,
+                    ),
+                );
+                errs.also(self.scan_expression(&stmt.expression));
+            }
+            AsmStmtAst::StrData(str_data) => {
+                errs.also(self.scan_expressions(&str_data.expressions));
             }
             other => todo!("scan_statement {other:?}"), // TODO
         }
@@ -292,6 +307,31 @@ impl<'a> MacroBuilder<'a> {
             ),
             _ => Ok(()),
         }
+    }
+
+    fn scan_lvalue(&mut self, lvalue: &LValueAst) -> AsmResult<()> {
+        let mut errs = Errs::<AsmError>::new();
+        match &lvalue.node {
+            LValueAstNode::Index(sub, _, expr) => {
+                errs.also(self.scan_lvalue(sub));
+                errs.also(self.scan_expression(expr));
+            }
+            LValueAstNode::Memory(expr) => {
+                errs.also(self.scan_expression(expr))
+            }
+            LValueAstNode::Tuple(items) => {
+                for item in items {
+                    errs.also(self.scan_lvalue(item));
+                }
+            }
+            LValueAstNode::Variable(compound) => {
+                errs.also(
+                    self.scan_compound_id(compound, PlaceholderKind::LValue),
+                );
+            }
+            LValueAstNode::Wildcard => {}
+        }
+        errs.result()
     }
 
     fn scan_token(&mut self, token: &Token) -> AsmResult<()> {
@@ -392,9 +432,12 @@ fn param_token(token: &Token, reserved: &HashSet<Rc<str>>) -> MacroParamToken {
 /// given placeholder.  More restrictive types compare greater.
 #[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
 enum PlaceholderKind {
+    /// The placeholder can be replaced with any expression.
     #[default]
     Expression,
-    // TODO: LValue
+    /// The placeholder can be replaced with any L-value.
+    LValue,
+    /// The placeholder must be replaced with a single identifier.
     Identifier,
 }
 
@@ -550,6 +593,7 @@ enum MacroArgument<'a> {
 
 enum MacroSubstitution<'a> {
     Expression(&'a [Token], ExprAst),
+    LValue(&'a [Token], LValueAst),
     Identifier(&'a [Token], IdentifierAst),
 }
 
@@ -563,6 +607,10 @@ impl<'a> MacroSubstitution<'a> {
                 let expr = ExprAst::parse(tokens, Language::Assembly)?;
                 Ok(MacroSubstitution::Expression(tokens, expr))
             }
+            PlaceholderKind::LValue => {
+                let lvalue = LValueAst::parse(tokens)?;
+                Ok(MacroSubstitution::LValue(tokens, lvalue))
+            }
             PlaceholderKind::Identifier => {
                 let id = IdentifierAst::parse(tokens)?;
                 Ok(MacroSubstitution::Identifier(tokens, id))
@@ -573,6 +621,7 @@ impl<'a> MacroSubstitution<'a> {
     fn tokens(&self) -> &[Token] {
         match self {
             MacroSubstitution::Expression(tokens, _) => tokens,
+            MacroSubstitution::LValue(tokens, _) => tokens,
             MacroSubstitution::Identifier(tokens, _) => tokens,
         }
     }
@@ -580,6 +629,7 @@ impl<'a> MacroSubstitution<'a> {
     fn unwrap_expression(&self) -> ExprAst {
         match self {
             MacroSubstitution::Expression(_, expr) => expr.clone(),
+            MacroSubstitution::LValue(_, lvalue) => into_rvalue(lvalue),
             MacroSubstitution::Identifier(_, id) => ExprAst {
                 span: id.span,
                 node: ExprAstNode::Identifier(CompoundIdAst::new(vec![
@@ -589,12 +639,46 @@ impl<'a> MacroSubstitution<'a> {
         }
     }
 
+    fn unwrap_lvalue(&self) -> LValueAst {
+        match self {
+            MacroSubstitution::LValue(_, lvalue) => lvalue.clone(),
+            MacroSubstitution::Identifier(_, id) => LValueAst {
+                span: id.span,
+                node: LValueAstNode::Variable(CompoundIdAst::new(vec![
+                    id.clone(),
+                ])),
+            },
+            _ => panic!("unwrap_lvalue"),
+        }
+    }
+
     fn unwrap_identifier(&self) -> IdentifierAst {
         match self {
             MacroSubstitution::Identifier(_, id) => id.clone(),
             _ => panic!("unwrap_identifier"),
         }
     }
+}
+
+fn into_rvalue(lvalue_ast: &LValueAst) -> ExprAst {
+    let node = match &lvalue_ast.node {
+        LValueAstNode::Index(sub, bracket_span, expr) => ExprAstNode::Index(
+            *bracket_span,
+            Box::new(into_rvalue(sub)),
+            Box::new(expr.clone()),
+        ),
+        LValueAstNode::Memory(expr) => {
+            ExprAstNode::MemoryRead(Box::new(expr.clone()))
+        }
+        LValueAstNode::Tuple(items) => {
+            ExprAstNode::TupleLiteral(items.iter().map(into_rvalue).collect())
+        }
+        LValueAstNode::Variable(compound) => {
+            ExprAstNode::Identifier(compound.clone())
+        }
+        LValueAstNode::Wildcard => ExprAstNode::Wildcard,
+    };
+    ExprAst { span: lvalue_ast.span, node }
 }
 
 //===========================================================================//
@@ -658,6 +742,13 @@ impl<'a> MacroExpansion<'a> {
                     .as_ref()
                     .map(|expr| self.expand_expression(expr)),
             }),
+            AsmStmtAst::Declare(declare) => {
+                AsmStmtAst::Declare(AsmDeclareAst {
+                    kind: declare.kind,
+                    lvalue: self.expand_lvalue(&declare.lvalue),
+                    expression: self.expand_expression(&declare.expression),
+                })
+            }
             AsmStmtAst::Import(id) => {
                 AsmStmtAst::Import(self.expand_identifier(id))
             }
@@ -691,10 +782,25 @@ impl<'a> MacroExpansion<'a> {
                 })
             }
             AsmStmtAst::Repeat(repeat) => AsmStmtAst::Repeat(AsmRepeatAst {
-                id: repeat.id.as_ref().map(|id| self.expand_identifier(id)),
+                lvalue: repeat
+                    .lvalue
+                    .as_ref()
+                    .map(|lvalue| self.expand_lvalue(lvalue)),
                 expression: self.expand_expression(&repeat.expression),
                 body: self.expand_statements(&repeat.body),
             }),
+            AsmStmtAst::Set(declare) => AsmStmtAst::Set(AsmSetAst {
+                id: self.expand_identifier(&declare.id),
+                expression: self.expand_expression(&declare.expression),
+            }),
+            AsmStmtAst::StrData(str_data) => {
+                AsmStmtAst::StrData(AsmStrDataAst {
+                    directive_span: str_data.directive_span,
+                    str_type: str_data.str_type,
+                    expressions: self
+                        .expand_expressions(&str_data.expressions),
+                })
+            }
             other => todo!("macro expand {other:?}"), // TODO
         }
     }
@@ -775,6 +881,51 @@ impl<'a> MacroExpansion<'a> {
                     Box::from(self.expand_expression(subexpr)),
                 ),
             },
+        }
+    }
+
+    fn expand_lvalue(&self, lvalue: &LValueAst) -> LValueAst {
+        match &lvalue.node {
+            LValueAstNode::Index(sub, bracket_span, expr) => LValueAst {
+                span: lvalue.span,
+                node: LValueAstNode::Index(
+                    Box::new(self.expand_lvalue(sub)),
+                    *bracket_span,
+                    self.expand_expression(expr),
+                ),
+            },
+            LValueAstNode::Memory(expr) => LValueAst {
+                span: lvalue.span,
+                node: LValueAstNode::Memory(self.expand_expression(expr)),
+            },
+            LValueAstNode::Tuple(items) => LValueAst {
+                span: lvalue.span,
+                node: LValueAstNode::Tuple(
+                    items
+                        .iter()
+                        .map(|item| self.expand_lvalue(item))
+                        .collect(),
+                ),
+            },
+            LValueAstNode::Variable(compound) => {
+                if compound.ids.len() == 1
+                    && compound.ids[0].kind == IdentifierKind::Placeholder
+                    && let Some(substitution) =
+                        self.subs.get(&compound.ids[0].name)
+                {
+                    substitution.unwrap_lvalue()
+                } else {
+                    LValueAst {
+                        span: lvalue.span,
+                        node: LValueAstNode::Variable(
+                            self.expand_compound_id(compound),
+                        ),
+                    }
+                }
+            }
+            LValueAstNode::Wildcard => {
+                LValueAst { span: lvalue.span, node: LValueAstNode::Wildcard }
+            }
         }
     }
 

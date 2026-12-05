@@ -535,19 +535,21 @@ impl<'a> Assembler<'a> {
 
     fn expand_repeat(&mut self, repeat_ast: AsmRepeatAst) -> AsmResult<()> {
         let mut errs = Errs::<AsmError>::new();
+        let expr_span = repeat_ast.expression.span;
         let expr_loc = self.env.make_loc(repeat_ast.expression.span);
         let (_, expr_type, expr_static) =
             errs.with(self.env.typecheck_expression(repeat_ast.expression));
         let (item_type, iterator) =
-            errs.with(typecheck_iterator(expr_loc, expr_type, expr_static));
+            errs.with(typecheck_iterator(expr_loc, &expr_type, expr_static));
         for value in iterator {
             self.env.begin_unlabeled_scope();
-            if let Some(id) = &repeat_ast.id {
-                errs.also(self.env.declare_variable(
-                    DeclarationKind::Let,
-                    id,
-                    item_type.clone(),
-                    AsmDeclValue::Static(value),
+            if let Some(lvalue_ast) = &repeat_ast.lvalue {
+                errs.also(self.declare_lvalue(
+                    lvalue_ast.clone(),
+                    expr_span,
+                    &expr_type,
+                    item_type,
+                    (DeclarationKind::Let, AsmDeclValue::Static(value)),
                 ));
             }
             errs.also(self.predeclare_statements(&repeat_ast.body));

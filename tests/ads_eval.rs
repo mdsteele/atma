@@ -81,6 +81,8 @@ fn interpolation_operator() {
         "\"foobar\"\n"
     );
     assert_eq!(compile_and_run("print \"foo\" %% ()\n"), "\"foo\"\n");
+    assert_eq!(compile_and_run("print \"{}\" %% ()\n"), "\"()\"\n");
+    assert_eq!(compile_and_run("print \"{}\" %% (1, 2)\n"), "\"(1, 2)\"\n");
     assert_eq!(
         compile_and_run("print \"{1}{}{1}\" %% (7, \"bar\")\n"),
         "\"bar7bar\"\n"

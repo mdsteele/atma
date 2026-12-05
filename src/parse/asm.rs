@@ -153,15 +153,19 @@ impl AsmStmtAst {
                 });
             let repeat_dir = directive(AsmRepeatAst::DIRECTIVE)
                 .ignore_then(
-                    IdentifierAst::parser()
+                    LValueAst::parser()
                         .then_ignore(symbol(TokenValue::ArrowLeft))
                         .or_not(),
                 )
                 .then(ExprAst::parser())
                 .then(braced_stmts)
                 .then_ignore(linebreak())
-                .map(|((id, expression), body)| {
-                    AsmStmtAst::Repeat(AsmRepeatAst { id, expression, body })
+                .map(|((lvalue, expression), body)| {
+                    AsmStmtAst::Repeat(AsmRepeatAst {
+                        lvalue,
+                        expression,
+                        body,
+                    })
                 });
             let chunk_dir = AsmChunkKind::parser()
                 .then(ExprAst::parser())
@@ -965,9 +969,8 @@ impl AsmRelType {
 /// The abstract syntax tree for a `.REPEAT` directive in an assembly file.
 #[derive(Clone, Debug)]
 pub struct AsmRepeatAst {
-    /// The optional loop variable.
-    // TODO: Use an LValueAst here.
-    pub id: Option<IdentifierAst>,
+    /// The optional loop variable(s).
+    pub lvalue: Option<LValueAst>,
     /// The expression to repeat over.
     pub expression: ExprAst,
     /// The statements inside the repeat block.

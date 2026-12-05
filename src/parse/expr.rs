@@ -309,14 +309,16 @@ impl ExprAst {
                                 Box::new(arg),
                             ),
                         },
-                        ExprAtomSuffix::Index(index_span, index) => ExprAst {
-                            span: base.span.merged_with(index_span),
-                            node: ExprAstNode::Index(
-                                index_span,
-                                Box::new(base),
-                                Box::new(index),
-                            ),
-                        },
+                        ExprAtomSuffix::Index(bracket_span, index) => {
+                            ExprAst {
+                                span: base.span.merged_with(bracket_span),
+                                node: ExprAstNode::Index(
+                                    bracket_span,
+                                    Box::new(base),
+                                    Box::new(index),
+                                ),
+                            }
+                        }
                         ExprAtomSuffix::Length(op) => {
                             ExprAst::unop(UnOpAst::Length, op, base)
                         }

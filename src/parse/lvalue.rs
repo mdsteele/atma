@@ -1,4 +1,5 @@
-use super::atom::{AtmaParser, Language, symbol};
+use super::atom::{AtmaParser, Language, parse_tokens, symbol};
+use super::error::ParseResult;
 use super::expr::{BinOpAst, ExprAst};
 use super::id::CompoundIdAst;
 use crate::error::SrcSpan;
@@ -101,6 +102,11 @@ pub struct LValueAst {
 }
 
 impl LValueAst {
+    /// Parses a sequence of tokens into an L-value abstract syntax tree.
+    pub fn parse(tokens: &[Token]) -> ParseResult<Self> {
+        parse_tokens(Self::parser(), tokens)
+    }
+
     pub(super) fn parser<'a>() -> impl AtmaParser<'a, Self> {
         chumsky::prelude::recursive(|lvalue| {
             let bracketed_expr = chumsky::prelude::group((

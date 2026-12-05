@@ -217,6 +217,117 @@ fn loadable_chunk() {
 }
 
 #[test]
+fn macro_with_expression() {
+    let source = r#"\
+    .MACRO foo %BAR {
+        .u8 %BAR * 2
+    }
+    .SECTION "TEST"
+        foo 5
+        foo 7 + 3
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![10, 20]]);
+}
+
+#[test]
+fn macro_with_identifier() {
+    let source = r#"\
+    .MACRO foo %BAR {
+        .IMPORT %BAR
+        .u8 %BAR - %BAR
+    }
+    .SECTION "TEST"
+        foo Blarg
+        .u8 (Blarg + 5) - (Blarg + 2)
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![0, 3]]);
+}
+
+#[test]
+fn macro_with_tuple_lvalue() {
+    let source = r#"\
+    .MACRO foo %BAR, %BAZ {
+        .let %BAR = %BAZ
+        .utf8 "{}" %% %BAR
+    }
+    .SECTION "TEST"
+        foo (bar, baz), (3, 7)
+    .END
+    "#;
+    assert_eq!(
+        static_data(assemble(source)),
+        vec![vec![b'(', b'3', b',', b' ', b'7', b')']]
+    );
+}
+
+#[test]
+fn macro_with_variable_lvalue() {
+    let source = r#"\
+    .MACRO foo %BAR, %BAZ {
+        .set %BAR = %BAZ
+        .utf8 "{}" %% %BAR
+    }
+    .SECTION "TEST"
+        .var blarg = 4
+        foo blarg, 17
+        .u8 blarg
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![b'1', b'7', 17]]);
+}
+
+#[test]
+fn repeat_with_integer_count() {
+    let source = r#"\
+    .SECTION "TEST"
+    .REPEAT 3 {
+        .u8 7
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![7, 7, 7]]);
+}
+
+#[test]
+fn repeat_with_integer_variable() {
+    let source = r#"\
+    .SECTION "TEST"
+    .REPEAT i <- 3 {
+        .u8 i
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![0, 1, 2]]);
+}
+
+#[test]
+fn repeat_with_list() {
+    let source = r#"\
+    .SECTION "TEST"
+    .REPEAT fib <- {1, 1, 2, 3, 5, 8} {
+        .u8 fib
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![1, 1, 2, 3, 5, 8]]);
+}
+
+#[test]
+fn repeat_with_tuple_lvalue() {
+    let source = r#"\
+    .SECTION "TEST"
+    .REPEAT (foo, _, bar) <- {(1, 2, 3), (4, 5, 6), (7, 8, 9)} {
+        .u8 foo
+        .u8 bar
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![1, 3, 4, 6, 7, 9]]);
+}
+
+#[test]
 fn static_here_address() {
     let source = r#"\
     .SECTION "TEST", start=$10

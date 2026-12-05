@@ -15,12 +15,12 @@ type ValueIterator = Box<dyn Iterator<Item = ExprValue>>;
 
 pub(super) fn typecheck_iterator(
     expr_loc: ObjSrcLoc,
-    expr_type: ExprType,
+    expr_type: &ExprType,
     expr_static: ExprStatic,
-) -> ((ExprType, ValueIterator), Errs<AsmError>) {
+) -> ((&ExprType, ValueIterator), Errs<AsmError>) {
     let mut errs = Errs::<AsmError>::new();
     let (item_type, iterator) = match (expr_type, expr_static) {
-        (ExprType::Undefined, _) => (ExprType::Undefined, empty_iterator()),
+        (ExprType::Undefined, _) => (&ExprType::Undefined, empty_iterator()),
         (ExprType::Integer, Ok(value)) => {
             let count = value.unwrap_int();
             let iterator = if count < BigInt::ZERO {
@@ -32,11 +32,11 @@ pub(super) fn typecheck_iterator(
             } else {
                 BigIntRange::boxed(BigInt::ZERO, count)
             };
-            (ExprType::Integer, iterator)
+            (&ExprType::Integer, iterator)
         }
         (ExprType::List(item_type), Ok(value)) => {
             let iterator = ExprListIterator::boxed(value.unwrap_list());
-            (Rc::unwrap_or_clone(item_type), iterator)
+            (Rc::as_ref(item_type), iterator)
         }
         (
             ExprType::Bottom | ExprType::Integer | ExprType::List(_),
@@ -48,17 +48,17 @@ pub(super) fn typecheck_iterator(
                 expr_loc: expr_loc.clone(),
                 reason,
             });
-            (ExprType::Undefined, empty_iterator())
+            (&ExprType::Undefined, empty_iterator())
         }
         (expr_type, _) => {
             errs.push(AsmError::ExprTypeError {
                 context: expr_loc.context.clone(),
                 error: ExprTypeError::CannotUseTypeAsIterator {
                     expr_span: expr_loc.span,
-                    expr_type,
+                    expr_type: expr_type.clone(),
                 },
             });
-            (ExprType::Undefined, empty_iterator())
+            (&ExprType::Undefined, empty_iterator())
         }
     };
     ((item_type, iterator), errs)

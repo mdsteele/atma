@@ -132,8 +132,10 @@ impl Template {
         arg: ExprValue,
     ) -> Result<Rc<str>, TemplateEvalError> {
         match arg {
-            ExprValue::Tuple(items) => self.format_args(&items),
-            other => self.format_args(&[other]),
+            ExprValue::Tuple(items) if self.slots.len() != 1 => {
+                self.format_args(&items)
+            }
+            arg => self.format_args(&[arg]),
         }
     }
 
