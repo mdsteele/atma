@@ -31,7 +31,8 @@ const TAG_MODZ: u8 = 16;
 const TAG_SIN: u8 = 17;
 const TAG_SQRTC: u8 = 18;
 const TAG_SQRTF: u8 = 19;
-const TAG_SQRTX: u8 = 20;
+const TAG_SQRTR: u8 = 20;
+const TAG_SQRTX: u8 = 21;
 
 //===========================================================================//
 
@@ -145,7 +146,9 @@ pub enum ExprFunc {
     /// Floor of square root; computes the square root of the integer
     /// argument, rounding towards negative infinity.
     Sqrtf,
-    // TODO: sqrtr (round-to-nearest)
+    /// Rounded square root; computes the square root of the integer argument,
+    /// rounding towards the nearest integer.
+    Sqrtr,
     /// Exact square root; computes the square root of the integer argument,
     /// failing evaluation if the argument isn't a square number.
     Sqrtx,
@@ -262,6 +265,10 @@ impl ExprFunc {
                 let arg = get_sqrt_arg(arg)?;
                 Ok(ExprValue::from(arg.sqrt()))
             }
+            Self::Sqrtr => {
+                let arg = get_sqrt_arg(arg)?;
+                Ok(ExprValue::from(sqrt_round(arg)))
+            }
             Self::Sqrtx => {
                 let arg = get_sqrt_arg(arg)?;
                 let sqrt = arg.sqrt();
@@ -297,6 +304,7 @@ impl ExprFunc {
             Self::Sin => "%sin",
             Self::Sqrtc => "%sqrtc",
             Self::Sqrtf => "%sqrtf",
+            Self::Sqrtr => "%sqrtr",
             Self::Sqrtx => "%sqrtx",
         }
     }
@@ -327,6 +335,7 @@ impl BinaryIo for ExprFunc {
             TAG_SIN => Ok(ExprFunc::Sin),
             TAG_SQRTC => Ok(ExprFunc::Sqrtc),
             TAG_SQRTF => Ok(ExprFunc::Sqrtf),
+            TAG_SQRTR => Ok(ExprFunc::Sqrtr),
             TAG_SQRTX => Ok(ExprFunc::Sqrtx),
             byte => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -360,6 +369,7 @@ impl BinaryIo for ExprFunc {
             Self::Sin => TAG_SIN,
             Self::Sqrtc => TAG_SQRTC,
             Self::Sqrtf => TAG_SQRTF,
+            Self::Sqrtr => TAG_SQRTR,
             Self::Sqrtx => TAG_SQRTX,
         };
         tag.write_to(encoder)
@@ -480,7 +490,7 @@ fn get_sin_cos_args(
         return Err(ExprFuncEvalError::DivideByZero);
     }
     let num = &num % &div;
-    let turns = num.to_f64().unwrap() / div.to_f64().unwrap();
+    let turns = to_float(&num) / to_float(&div);
     let radians = turns * std::f64::consts::TAU;
     Ok((radians, amp))
 }
@@ -583,6 +593,14 @@ fn multiply(float: f64, int: &BigInt) -> BigInt {
     const FACTOR: u64 = 1u64 << f64::MANTISSA_DIGITS;
     let scaled = BigInt::from_f64((float * (FACTOR as f64)).round()).unwrap();
     div_round(&scaled * int, BigInt::from(FACTOR))
+}
+
+fn sqrt_round(mut arg: BigUint) -> BigUint {
+    arg <<= 2;
+    let mut sqrt = arg.sqrt();
+    sqrt.inc();
+    sqrt >>= 1;
+    sqrt
 }
 
 fn to_float(int: &BigInt) -> f64 {
@@ -961,6 +979,20 @@ mod tests {
     }
 
     #[test]
+    fn call_sqrtr_func() {
+        let func = ExprFunc::Sqrtr;
+        assert_eq!(func.call(int_value(0)), Ok(int_value(0)));
+        assert_eq!(func.call(int_value(1)), Ok(int_value(1)));
+        assert_eq!(func.call(int_value(2)), Ok(int_value(1)));
+        assert_eq!(func.call(int_value(3)), Ok(int_value(2)));
+        assert_eq!(func.call(int_value(4)), Ok(int_value(2)));
+        assert_eq!(func.call(int_value(12)), Ok(int_value(3)));
+        assert_eq!(func.call(int_value(13)), Ok(int_value(4)));
+        assert_eq!(func.call(int_value(20)), Ok(int_value(4)));
+        assert_eq!(func.call(int_value(21)), Ok(int_value(5)));
+    }
+
+    #[test]
     fn call_sqrtx_func() {
         let func = ExprFunc::Sqrtx;
         assert_eq!(func.call(int_value(0)), Ok(int_value(0)));
@@ -974,7 +1006,12 @@ mod tests {
 
     #[test]
     fn square_root_errors() {
-        for func in [ExprFunc::Sqrtc, ExprFunc::Sqrtf, ExprFunc::Sqrtx] {
+        for func in [
+            ExprFunc::Sqrtc,
+            ExprFunc::Sqrtf,
+            ExprFunc::Sqrtr,
+            ExprFunc::Sqrtx,
+        ] {
             assert_eq!(
                 func.call(int_value(-9)),
                 Err(ExprFuncEvalError::SquareRootOfNegative(BigInt::from(-9)))
@@ -1096,6 +1133,7 @@ mod tests {
         assert_round_trips(ExprFunc::Sin);
         assert_round_trips(ExprFunc::Sqrtc);
         assert_round_trips(ExprFunc::Sqrtf);
+        assert_round_trips(ExprFunc::Sqrtr);
         assert_round_trips(ExprFunc::Sqrtx);
     }
 }

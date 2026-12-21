@@ -141,6 +141,29 @@ fn word_selection_operator() {
 }
 
 //===========================================================================//
+// Functions:
+
+#[test]
+fn log_functions() {
+    assert_eq!(compile_and_run("print %log2c(32)\n"), "5\n");
+    assert_eq!(compile_and_run("print %log2c(33)\n"), "6\n");
+    assert_eq!(compile_and_run("print %log2f(31)\n"), "4\n");
+    assert_eq!(compile_and_run("print %log2f(32)\n"), "5\n");
+    assert_eq!(compile_and_run("print %log2x(32)\n"), "5\n");
+}
+
+#[test]
+fn sqrt_functions() {
+    assert_eq!(compile_and_run("print %sqrtc(25)\n"), "5\n");
+    assert_eq!(compile_and_run("print %sqrtc(26)\n"), "6\n");
+    assert_eq!(compile_and_run("print %sqrtf(24)\n"), "4\n");
+    assert_eq!(compile_and_run("print %sqrtf(25)\n"), "5\n");
+    assert_eq!(compile_and_run("print %sqrtr(42)\n"), "6\n");
+    assert_eq!(compile_and_run("print %sqrtr(43)\n"), "7\n");
+    assert_eq!(compile_and_run("print %sqrtx(36)\n"), "6\n");
+}
+
+//===========================================================================//
 // Variables:
 
 #[test]

@@ -16,6 +16,7 @@ pub(crate) fn make_global_builtin_values()
         ExprFunc::Log2x,
         ExprFunc::Sqrtc,
         ExprFunc::Sqrtf,
+        ExprFunc::Sqrtr,
         ExprFunc::Sqrtx,
     ] {
         add_builtin_function(func, signature.clone(), &mut builtins);
