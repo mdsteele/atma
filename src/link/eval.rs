@@ -300,6 +300,42 @@ impl<'a> ExprEvaluator<'a> {
                 &ObjExprOp::SectionStart(index) => {
                     self.push_int(self.section_metadata(index)?.start);
                 }
+                ObjExprOp::SetListIndex { context, list_span, index_span } => {
+                    let index = self.pop_int()?;
+                    let mut items = self.pop_list()?;
+                    let new_item = self.pop_value()?;
+                    if index < BigInt::ZERO
+                        || index >= BigInt::from(items.len())
+                    {
+                        return Err(Errs::one(LinkError::ExprEvalError {
+                            context: context.clone(),
+                            error: ExprEvalError::ListIndexOutOfBounds {
+                                list_span: *list_span,
+                                list_length: items.len(),
+                                index_span: *index_span,
+                                index_value: index,
+                            },
+                        }));
+                    }
+                    let index = usize::try_from(index).unwrap();
+                    Rc::make_mut(&mut items)[index] = new_item;
+                    self.push_value(ExprValue::List(items));
+                }
+                &ObjExprOp::SetTupleItem(index) => {
+                    let mut items = self.pop_tuple()?;
+                    let new_item = self.pop_value()?;
+                    if index >= items.len() {
+                        // Type error.  That shouldn't happen unless the object
+                        // file was corrupted.
+                        return Err(Errs::one(
+                            LinkError::MalformedPatchExpression {
+                                message: Rc::from("SetTupleItem index error"),
+                            },
+                        ));
+                    }
+                    Rc::make_mut(&mut items)[index] = new_item;
+                    self.push_value(ExprValue::Tuple(items));
+                }
                 &ObjExprOp::Skip(offset) => self.skip(offset)?,
                 &ObjExprOp::SkipIf(offset) => {
                     if self.pop_bool()? {

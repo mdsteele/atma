@@ -125,6 +125,36 @@ fn non_static_export_addr_in_config() {
 }
 
 #[test]
+fn non_static_assignment_values() {
+    let asm = r#"
+    .IMPORT Foo
+    .SECTION "CODE"
+        .var bytes = {0, &Foo}
+        .u8 bytes[1]
+        .set bytes[0] = &(Foo + 1)
+        .u8 bytes[0]
+        .set bytes[1] += 2
+        .u8 bytes[1]
+        .set (bytes[0], _) = (3 + &Foo, 7 + &Foo)
+        .u8 bytes[0]
+        .var items = (&Foo, "foo")
+        .set items[0] += 4
+        .u8 items[0]
+    .END
+    "#;
+    let config = r#"
+    .ADDRSPACES { \\ CPU: bits=16 \\ }
+    .REGIONS { \\ MAIN: space=CPU, start=0, size=5 \\ }
+    .SECTIONS { \\ CODE: region=MAIN, start=0 \\ }
+    .EXPORTS { \\ Foo: space=CPU, addr=$80 \\ }
+    "#;
+    assert_eq!(
+        &binary_data(link_binary(config, &[asm])),
+        &[0x80, 0x81, 0x82, 0x83, 0x84]
+    );
+}
+
+#[test]
 fn section_labels() {
     let asm0 = r#"
     .SECTION "CODE", align=4

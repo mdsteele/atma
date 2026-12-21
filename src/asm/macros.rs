@@ -214,12 +214,7 @@ impl<'a> MacroBuilder<'a> {
                 errs.also(self.scan_statements(&repeat.body));
             }
             AsmStmtAst::Set(stmt) => {
-                errs.also(
-                    self.scan_identifier(
-                        &stmt.id,
-                        PlaceholderKind::Identifier,
-                    ),
-                );
+                errs.also(self.scan_lvalue(&stmt.lvalue));
                 errs.also(self.scan_expression(&stmt.expression));
             }
             AsmStmtAst::StrData(str_data) => {
@@ -789,9 +784,10 @@ impl<'a> MacroExpansion<'a> {
                 expression: self.expand_expression(&repeat.expression),
                 body: self.expand_statements(&repeat.body),
             }),
-            AsmStmtAst::Set(declare) => AsmStmtAst::Set(AsmSetAst {
-                id: self.expand_identifier(&declare.id),
-                expression: self.expand_expression(&declare.expression),
+            AsmStmtAst::Set(set) => AsmStmtAst::Set(AsmSetAst {
+                lvalue: self.expand_lvalue(&set.lvalue),
+                op: set.op,
+                expression: self.expand_expression(&set.expression),
             }),
             AsmStmtAst::StrData(str_data) => {
                 AsmStmtAst::StrData(AsmStrDataAst {

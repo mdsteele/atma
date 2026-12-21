@@ -6,7 +6,7 @@ use super::atom::{
 use super::error::ParseResult;
 use super::expr::ExprAst;
 use super::id::IdentifierAst;
-use super::lvalue::{DeclarationKind, LValueAst};
+use super::lvalue::{AssignOpAst, DeclarationKind, LValueAst};
 use crate::addr::Size;
 use crate::error::SrcSpan;
 use crate::lex::{Token, TokenValue};
@@ -1033,21 +1033,22 @@ pub struct AsmScopeAst {
 /// The abstract syntax tree for setting a variable in an assembly file.
 #[derive(Clone, Debug)]
 pub struct AsmSetAst {
-    /// The name of the variable.
-    pub id: IdentifierAst,
+    /// The L-value to assign to.
+    pub lvalue: LValueAst,
+    /// The operation to apply during the assignment.
+    pub op: AssignOpAst,
     /// The expression to be assigned to the variable.
     pub expression: ExprAst,
 }
 
 impl AsmSetAst {
     fn parser<'a>() -> impl AtmaParser<'a, Self> {
-        // TODO: Support other kinds of lvalues
         directive(".SET")
-            .ignore_then(IdentifierAst::parser())
-            .then_ignore(symbol(TokenValue::Equals))
+            .ignore_then(LValueAst::parser())
+            .then(AssignOpAst::parser())
             .then(ExprAst::parser())
             .then_ignore(linebreak())
-            .map(|(id, expression)| Self { id, expression })
+            .map(|((lvalue, op), expression)| Self { lvalue, op, expression })
     }
 }
 

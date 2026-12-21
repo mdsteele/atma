@@ -249,16 +249,18 @@ fn macro_with_identifier() {
 fn macro_with_tuple_lvalue() {
     let source = r#"\
     .MACRO foo %BAR, %BAZ {
-        .let %BAR = %BAZ
+        .set %BAR = %BAZ
         .utf8 "{}" %% %BAR
     }
     .SECTION "TEST"
+        .var (baz, bar) = (1, 2)
         foo (bar, baz), (3, 7)
+        .u8 baz, bar
     .END
     "#;
     assert_eq!(
         static_data(assemble(source)),
-        vec![vec![b'(', b'3', b',', b' ', b'7', b')']]
+        vec![vec![b'(', b'3', b',', b' ', b'7', b')', 7, 3]]
     );
 }
 
@@ -325,6 +327,78 @@ fn repeat_with_tuple_lvalue() {
     .END
     "#;
     assert_eq!(static_data(assemble(source)), vec![vec![1, 3, 4, 6, 7, 9]]);
+}
+
+#[test]
+fn set_list_indexed() {
+    let source = r#"\
+    .SECTION "TEST"
+        .var bytes = {0, 1, 2, 3}
+        .set bytes[1] = 7
+    .REPEAT byte <- bytes {
+        .u8 byte
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![0, 7, 2, 3]]);
+}
+
+#[test]
+fn set_list_indexed_with_assign_op() {
+    let source = r#"\
+    .SECTION "TEST"
+        .var bytes = {4, 4, 4, 4}
+    .REPEAT i <- 4 {
+        .set bytes[i] += i
+    }
+    .REPEAT byte <- bytes {
+        .u8 byte
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![4, 5, 6, 7]]);
+}
+
+#[test]
+fn set_tuple_indexed() {
+    let source = r#"\
+    .SECTION "TEST"
+        .var tuple = (0, "foobar")
+        .set tuple[0] = 4
+        .set tuple[1] = "baz"
+        .u8 tuple[0]
+        .ascii tuple[1]
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![4, b'b', b'a', b'z']]);
+}
+
+#[test]
+fn set_tuple_indexed_with_assign_op() {
+    let source = r#"\
+    .SECTION "TEST"
+        .var tuple = (8, "ba")
+        .set tuple[0] /= 2
+        .set tuple[1] ++= "z"
+        .u8 tuple[0]
+        .ascii tuple[1]
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![4, b'b', b'a', b'z']]);
+}
+
+#[test]
+fn set_var_with_assign_op() {
+    let source = r#"\
+    .SECTION "TEST"
+        .var foo = -3
+    .REPEAT 3 {
+        .set foo += 7
+        .u8 foo
+    }
+    .END
+    "#;
+    assert_eq!(static_data(assemble(source)), vec![vec![4, 11, 18]]);
 }
 
 #[test]

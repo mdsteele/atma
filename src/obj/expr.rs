@@ -17,12 +17,14 @@ const OP_MAKE_TUPLE: u8 = 0x06;
 const OP_PUSH: u8 = 0x07;
 const OP_SECTION_SIZE: u8 = 0x08;
 const OP_SECTION_START: u8 = 0x09;
-const OP_SKIP: u8 = 0x0a;
-const OP_SKIP_IF: u8 = 0x0b;
-const OP_SKIP_UNLESS: u8 = 0x0c;
-const OP_TUPLE_ITEM: u8 = 0x0d;
-const OP_UNOP: u8 = 0x0e;
-const OP_WITH_ADDR: u8 = 0x0f;
+const OP_SET_LIST_INDEX: u8 = 0x0a;
+const OP_SET_TUPLE_ITEM: u8 = 0x0b;
+const OP_SKIP: u8 = 0x0c;
+const OP_SKIP_IF: u8 = 0x0d;
+const OP_SKIP_UNLESS: u8 = 0x0e;
+const OP_TUPLE_ITEM: u8 = 0x0f;
+const OP_UNOP: u8 = 0x10;
+const OP_WITH_ADDR: u8 = 0x11;
 
 //===========================================================================//
 
@@ -158,6 +160,26 @@ pub(crate) enum ObjExprOp {
     /// Pushes the start address of the section with the given index onto the
     /// value stack as an integer.
     SectionStart(usize),
+    /// Pops the top three values from the value stack, and uses the topmost
+    /// value (which must be an integer) as an index into the
+    /// second-from-the-top value (which must be a list), then replaces that
+    /// list element with the third-from-the-top-value before pushing the list
+    /// back onto the stack. If the index value is out of range, a link-time
+    /// error will occur.
+    SetListIndex {
+        /// The source code context in which the operation appeared.
+        context: Rc<ObjSrcContext>,
+        /// The span of byte offsets within the context where the list
+        /// subexpression appeared.
+        list_span: SrcSpan,
+        /// The span of byte offsets within the context where the index
+        /// subexpression appeared.
+        index_span: SrcSpan,
+    },
+    /// Pops the top two values from the value stack, and replaces the
+    /// specified item in the topmost value (which must be a tuple) with the
+    /// second-from-the-top value before pushing the tuple back onto the stack.
+    SetTupleItem(usize),
     /// Skips past the specified number of operations.
     Skip(usize),
     /// Pops the top value from the value stack (which must be a boolean).  If
@@ -231,6 +253,15 @@ impl BinaryIo for ObjExprOp {
             OP_SECTION_START => {
                 Ok(Self::SectionStart(usize::read_from(decoder)?))
             }
+            OP_SET_LIST_INDEX => {
+                let context = Rc::<ObjSrcContext>::read_from(decoder)?;
+                let list_span = SrcSpan::read_from(decoder)?;
+                let index_span = SrcSpan::read_from(decoder)?;
+                Ok(Self::SetListIndex { context, list_span, index_span })
+            }
+            OP_SET_TUPLE_ITEM => {
+                Ok(Self::SetTupleItem(usize::read_from(decoder)?))
+            }
             OP_SKIP => Ok(Self::Skip(usize::read_from(decoder)?)),
             OP_SKIP_IF => Ok(Self::SkipIf(usize::read_from(decoder)?)),
             OP_SKIP_UNLESS => Ok(Self::SkipUnless(usize::read_from(decoder)?)),
@@ -303,6 +334,16 @@ impl BinaryIo for ObjExprOp {
             }
             Self::SectionStart(index) => {
                 OP_SECTION_START.write_to(encoder)?;
+                index.write_to(encoder)
+            }
+            Self::SetListIndex { context, list_span, index_span } => {
+                OP_SET_LIST_INDEX.write_to(encoder)?;
+                context.write_to(encoder)?;
+                list_span.write_to(encoder)?;
+                index_span.write_to(encoder)
+            }
+            Self::SetTupleItem(index) => {
+                OP_SET_TUPLE_ITEM.write_to(encoder)?;
                 index.write_to(encoder)
             }
             Self::Skip(offset) => {
@@ -421,6 +462,12 @@ mod tests {
         ))));
         assert_round_trips(ObjExprOp::SectionSize(0));
         assert_round_trips(ObjExprOp::SectionStart(2));
+        assert_round_trips(ObjExprOp::SetListIndex {
+            context: context.clone(),
+            list_span: SrcSpan::from_byte_range(5..10),
+            index_span: SrcSpan::from_byte_range(11..13),
+        });
+        assert_round_trips(ObjExprOp::SetTupleItem(1));
         assert_round_trips(ObjExprOp::Skip(1));
         assert_round_trips(ObjExprOp::Skip(17));
         assert_round_trips(ObjExprOp::SkipIf(2));

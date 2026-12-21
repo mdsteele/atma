@@ -475,7 +475,7 @@ impl AsmTypeEnv {
         self.end_zone();
     }
 
-    fn look_up_decl(&self, name: &str) -> Option<&AsmDecl> {
+    pub fn look_up_decl(&self, name: &str) -> Option<&AsmDecl> {
         for scope_env in self.scope_stack.iter().rev() {
             if let Some(decl) = scope_env.look_up_decl(name) {
                 return Some(decl);
@@ -549,33 +549,6 @@ impl AsmTypeEnv {
                 let expr_static = Err(ExprNotStaticReason::TypeError);
                 ((expr, expr_type, expr_static), self.map_type_errors(errs))
             }
-        }
-    }
-
-    pub fn typecheck_lvalue(
-        &self,
-        lvalue: IdentifierAst,
-    ) -> AsmResult<ExprType> {
-        self.verify_not_builtin_or_reserved(&lvalue)?;
-        if let Some(decl) = self.look_up_decl(&lvalue.name) {
-            match decl.kind {
-                AsmDeclKind::Settable => Ok(decl.expr_type.clone()),
-                AsmDeclKind::Rebindable | AsmDeclKind::Fixed => {
-                    Err(Errs::one(AsmError::CannotModifyConstant {
-                        name: lvalue.name,
-                        lvalue_loc: self.make_loc(lvalue.span),
-                        decl_loc: decl.id_loc.clone(),
-                    }))
-                }
-            }
-        } else {
-            Err(Errs::one(AsmError::ExprTypeError {
-                context: self.current_src_context(),
-                error: ExprTypeError::UnknownIdentifier {
-                    name: lvalue.name,
-                    span: lvalue.span,
-                },
-            }))
         }
     }
 
@@ -1197,7 +1170,7 @@ impl AsmScopeEnv {
 //===========================================================================//
 
 #[derive(Clone)]
-struct AsmDecl {
+pub(super) struct AsmDecl {
     pub kind: AsmDeclKind,
     pub id_loc: ObjSrcLoc,
     pub expr_type: ExprType,
@@ -1207,7 +1180,7 @@ struct AsmDecl {
 //===========================================================================//
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AsmDeclKind {
+pub(super) enum AsmDeclKind {
     /// A declaration that cannot be rebound or mutated.
     Fixed,
     /// A declaration that can be rebound (to a new `Rebindable` or

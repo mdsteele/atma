@@ -1,6 +1,7 @@
 //! Facilities for assembling source files into object files.
 
 mod arch;
+mod assign;
 mod build;
 mod charmap;
 mod check;

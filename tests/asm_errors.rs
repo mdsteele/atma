@@ -26,7 +26,7 @@ fn asm_errors(source: &str) -> Vec<AsmError> {
 
 #[test]
 fn anonymous_label_reference_out_of_bounds() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", arch="none"
     $:  .u8 0
     $:  .a8 $++
@@ -57,7 +57,7 @@ fn anonymous_label_reference_out_of_bounds() {
 
 #[test]
 fn arch_has_no_endianness() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", arch="none"
         .u16 1234
     .END
@@ -69,7 +69,7 @@ fn arch_has_no_endianness() {
 
 #[test]
 fn assertion_statically_failed() {
-    let source = r#"\
+    let source = r#"
     .ASSERT %false, "oops"
     "#;
     assert_matches!(asm_errors(source).as_slice(), [
@@ -85,7 +85,7 @@ fn assertion_statically_failed() {
 
 #[test]
 fn cannot_use_type_as_iterator() {
-    let source = r#"\
+    let source = r#"
     .REPEAT i <- %false {
         .u8 0
     }
@@ -104,7 +104,7 @@ fn cannot_use_type_as_iterator() {
 
 #[test]
 fn cannot_use_type_as_predicate() {
-    let source = r#"\
+    let source = r#"
     .LET foo = -1
     .IF foo < 0 {           ; This block will be selected, therefore...
     } .ELIF {1}[foo] > 0 {  ; ...it's OK this isn't static (due to eval error).
@@ -125,7 +125,7 @@ fn cannot_use_type_as_predicate() {
 
 #[test]
 fn charmap_key_conflict_same_key() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         "ab" -> 1
         "ab" -> 2
@@ -142,7 +142,7 @@ fn charmap_key_conflict_same_key() {
 
 #[test]
 fn charmap_key_conflict_prefix_of_key() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         "abc" -> 1
         "ab" -> 2
@@ -159,7 +159,7 @@ fn charmap_key_conflict_prefix_of_key() {
 
 #[test]
 fn charmap_key_conflict_extension_of_key() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         "abc" -> 1
         "abcd" -> 2
@@ -176,7 +176,7 @@ fn charmap_key_conflict_extension_of_key() {
 
 #[test]
 fn charmap_mapping_type_error() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         1 -> %true
     }
@@ -193,7 +193,7 @@ fn charmap_mapping_type_error() {
 
 #[test]
 fn charmap_range_mapping_empty_byte_range() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         ("A", "B") -> (1, 0)
     }
@@ -210,7 +210,7 @@ fn charmap_range_mapping_empty_byte_range() {
 
 #[test]
 fn charmap_range_mapping_empty_char_range() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         ("A", " ") -> (0, 1)
     }
@@ -227,7 +227,7 @@ fn charmap_range_mapping_empty_char_range() {
 
 #[test]
 fn charmap_range_mapping_invalid_char_endpoint() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         ("", "ab") -> (1, 10)
     }
@@ -246,7 +246,7 @@ fn charmap_range_mapping_invalid_char_endpoint() {
 
 #[test]
 fn charmap_range_mapping_with_unequal_lengths() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" {
         ("A", "Z") -> (0, 26)
     }
@@ -263,7 +263,7 @@ fn charmap_range_mapping_with_unequal_lengths() {
 
 #[test]
 fn conditional_predicate_not_static() {
-    let source = r#"\
+    let source = r#"
     .IMPORT Foo
     .IF &Foo <= $ff {
         .u8 &Foo
@@ -284,7 +284,7 @@ fn conditional_predicate_not_static() {
 
 #[test]
 fn charmap_byte_out_of_range() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "Foo" {
         "a" -> 258
         "b" -> {1, 257, 3}
@@ -316,7 +316,7 @@ fn charmap_byte_out_of_range() {
 
 #[test]
 fn data_count_type_error() {
-    let source = r#"\
+    let source = r#"
     .STRUCT Foo {
         Bar : .u8, "3"
     }
@@ -344,7 +344,7 @@ fn data_count_type_error() {
 
 #[test]
 fn decl_name_is_builtin() {
-    let source = r#"\
+    let source = r#"
     .IMPORT %sqrtc
     "#;
     assert_matches!(asm_errors(source).as_slice(), [
@@ -354,7 +354,7 @@ fn decl_name_is_builtin() {
 
 #[test]
 fn declare_import_as_struct() {
-    let source = r#"\
+    let source = r#"
     .IMPORT Foo
     .STRUCT Foo {
     }
@@ -366,7 +366,7 @@ fn declare_import_as_struct() {
 
 #[test]
 fn declare_label_as_variable() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", arch="none"
     foo: {
       .LET bar = 0
@@ -381,7 +381,7 @@ fn declare_label_as_variable() {
 
 #[test]
 fn directive_expr_out_of_range() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
         .u8 256
     .END
@@ -398,7 +398,7 @@ fn directive_expr_out_of_range() {
 
 #[test]
 fn directive_expr_type_error() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", within="page"
     .END
     "#;
@@ -415,7 +415,7 @@ fn directive_expr_type_error() {
 
 #[test]
 fn directive_not_in_section() {
-    let source = r#"\
+    let source = r#"
     .U16LE $1234
     "#;
     assert_matches!(
@@ -426,7 +426,7 @@ fn directive_not_in_section() {
 
 #[test]
 fn duplicate_attr_name() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", align=$10, align=$10
     .END
     "#;
@@ -437,7 +437,7 @@ fn duplicate_attr_name() {
 
 #[test]
 fn duplicate_macro_placeholder() {
-    let source = r#"\
+    let source = r#"
     .MACRO FOO %BAR, %BAR {
         .u8 %BAR
         .u8 %BAR
@@ -455,7 +455,7 @@ fn duplicate_macro_placeholder() {
 
 #[test]
 fn elsewhere_chunk_at_top_level() {
-    let source = r#"\
+    let source = r#"
     .ELSEWHERE "TEST"
     .END
     "#;
@@ -467,7 +467,7 @@ fn elsewhere_chunk_at_top_level() {
 
 #[test]
 fn enum_with_duplicate_field_name() {
-    let source = r#"\
+    let source = r#"
     .Enum Foo {
         Bar
         Bar
@@ -484,7 +484,7 @@ fn enum_with_duplicate_field_name() {
 
 #[test]
 fn invalid_alignment_value() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", align=$18
     .END
     "#;
@@ -501,7 +501,7 @@ fn invalid_alignment_value() {
 
 #[test]
 fn invalid_attr_name() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", blarg=0
     .END
     "#;
@@ -516,7 +516,7 @@ fn invalid_attr_name() {
 
 #[test]
 fn invalid_ascii_string() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
         .ascii "foo\u{90}bar", $7f, $80
     .END
@@ -529,7 +529,7 @@ fn invalid_ascii_string() {
 
 #[test]
 fn invalid_unicode_scalar_value() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
         .utf8 $df00
     .END
@@ -541,7 +541,7 @@ fn invalid_unicode_scalar_value() {
 
 #[test]
 fn multiple_macro_placeholders() {
-    let source = r#"\
+    let source = r#"
     .MACRO FOO [%BAR + %BAZ] {
         .u8 %BAR
         .u8 %BAZ
@@ -555,7 +555,7 @@ fn multiple_macro_placeholders() {
 
 #[test]
 fn negative_repeat_count() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
     .REPEAT -5 {
         .u8 0
@@ -572,7 +572,7 @@ fn negative_repeat_count() {
 
 #[test]
 fn no_charmap_set() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
         .chars "foobar"
     .END
@@ -585,7 +585,7 @@ fn no_charmap_set() {
 
 #[test]
 fn no_matching_charmap_mapping() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "Foo" {
         " " -> 0
         ("a", "z") -> (1, 26)
@@ -603,7 +603,7 @@ fn no_matching_charmap_mapping() {
 
 #[test]
 fn relative_address_type_error() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
         .r16u8 "elsewhere", %false
     .END
@@ -627,7 +627,7 @@ fn relative_address_type_error() {
 
 #[test]
 fn repeat_iterator_not_static() {
-    let source = r#"\
+    let source = r#"
     .IMPORT Foo
     .REPEAT i <- &Foo {
         .u8 i
@@ -648,7 +648,7 @@ fn repeat_iterator_not_static() {
 
 #[test]
 fn section_not_at_top_level() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
     .SECTION "FOOBAR"
     .END
@@ -661,8 +661,48 @@ fn section_not_at_top_level() {
 }
 
 #[test]
+fn set_list_index_statically_out_of_bounds() {
+    let source = r#"
+    .VAR foo = {0, 1, 2}
+    .SET foo[4] = 3
+    "#;
+    assert_matches!(
+        asm_errors(source).as_slice(),
+        [AsmError::StaticEvalError {
+            context: _,
+            error: ExprEvalError::ListIndexOutOfBounds {
+                list_span: _,
+                list_length: 3,
+                index_span: _,
+                index_value,
+            },
+        }] if *index_value == BigInt::from(4)
+    );
+}
+
+#[test]
+fn set_list_index_statically_out_of_bounds_with_assign_op() {
+    let source = r#"
+    .VAR foo = {0, 1, 2}
+    .SET foo[4] += 3
+    "#;
+    assert_matches!(
+        asm_errors(source).as_slice(),
+        [AsmError::StaticEvalError {
+            context: _,
+            error: ExprEvalError::ListIndexOutOfBounds {
+                list_span: _,
+                list_length: 3,
+                index_span: _,
+                index_value,
+            },
+        }] if *index_value == BigInt::from(4)
+    );
+}
+
+#[test]
 fn set_variable_immutable() {
-    let source = r#"\
+    let source = r#"
     .LET foo = 0
     .SET foo = 1
     "#;
@@ -673,7 +713,7 @@ fn set_variable_immutable() {
 
 #[test]
 fn set_variable_type_error() {
-    let source = r#"\
+    let source = r#"
     .VAR foo = 0
     .SET foo = %false
     "#;
@@ -689,7 +729,7 @@ fn set_variable_type_error() {
 
 #[test]
 fn set_variable_unknown() {
-    let source = r#"\
+    let source = r#"
     .SET foo = %false
     "#;
     assert_matches!(asm_errors(source).as_slice(), [
@@ -702,7 +742,7 @@ fn set_variable_unknown() {
 
 #[test]
 fn static_eval_error_in_assignment() {
-    let source = r#"\
+    let source = r#"
     .VAR foo = -1
     .IF foo != 0 {
       .SET foo = %sqrtf(foo)
@@ -720,8 +760,44 @@ fn static_eval_error_in_assignment() {
 }
 
 #[test]
+fn static_eval_error_in_assign_op() {
+    let source = r#"
+    .VAR foo = 5
+    .SET foo /= 0
+    "#;
+    assert_matches!(
+        asm_errors(source).as_slice(),
+        [AsmError::StaticEvalError {
+            context: _,
+            error: ExprEvalError::DivideByZero { rhs_span: _ },
+        }]
+    );
+}
+
+#[test]
+fn type_error_in_assign_op() {
+    let source = r#"
+    .VAR foo = 5
+    .VAR bar = "bar"
+    .SET (foo, bar) += (2, "baz")
+    "#;
+    assert_matches!(asm_errors(source).as_slice(), [
+        AsmError::ExprTypeError {
+            context: _,
+            error: ExprTypeError::CannotApplyBinaryOpToTypes {
+                op: BinOpAst::Add,
+                lhs_type: ExprType::Tuple(lhs_items),
+                rhs_type: ExprType::Tuple(rhs_items),
+                ..
+            },
+        },
+    ] if **lhs_items == [ExprType::Integer, ExprType::String]
+      && **rhs_items == [ExprType::Integer, ExprType::String]);
+}
+
+#[test]
 fn static_eval_error_in_int_data() {
-    let source = r#"\
+    let source = r#"
     .IMPORT Foo
     .SECTION "TEST"
         ;; The `&Foo` already makes this expression not static, but we should
@@ -740,7 +816,7 @@ fn static_eval_error_in_int_data() {
 
 #[test]
 fn struct_with_builtin_name() {
-    let source = r#"\
+    let source = r#"
     .STRUCT %foo {
         %bar : .u8, 2
     }
@@ -753,7 +829,7 @@ fn struct_with_builtin_name() {
 
 #[test]
 fn struct_with_duplicate_field_name() {
-    let source = r#"\
+    let source = r#"
     .STRUCT Foo {
         Bar : .u8
         Bar : .u8
@@ -771,7 +847,7 @@ fn struct_with_duplicate_field_name() {
 
 #[test]
 fn struct_already_declared() {
-    let source = r#"\
+    let source = r#"
     .STRUCT Foo {
     }
     .STRUCT Foo {
@@ -784,7 +860,7 @@ fn struct_already_declared() {
 
 #[test]
 fn symbol_already_declared() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
     foo: .u8 1
     foo: .u8 2
@@ -797,7 +873,7 @@ fn symbol_already_declared() {
 
 #[test]
 fn unknown_arch() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", arch="x86"
     .END
     "#;
@@ -808,7 +884,7 @@ fn unknown_arch() {
 
 #[test]
 fn unknown_charmap() {
-    let source = r#"\
+    let source = r#"
     .CHARMAP "foo" : "bar" {
         "a" -> 1
     }
@@ -824,7 +900,7 @@ fn unknown_charmap() {
 
 #[test]
 fn unknown_macro_placeholder() {
-    let source = r#"\
+    let source = r#"
     .MACRO FOO %BAR {
         .u8 %BAZ
     }
@@ -836,7 +912,7 @@ fn unknown_macro_placeholder() {
 
 #[test]
 fn unknown_struct() {
-    let source = r#"\
+    let source = r#"
     .STRUCT Foo {
         Bar : Baz, 2
     }
@@ -852,7 +928,7 @@ fn unknown_struct() {
 
 #[test]
 fn use_statement_not_at_top_level() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST"
         .use "foo"
     .END
@@ -865,7 +941,7 @@ fn use_statement_not_at_top_level() {
 
 #[test]
 fn unmatched_macro_invocation() {
-    let source = r#"\
+    let source = r#"
     .SECTION "TEST", arch="6502"
         XCE  ; 65C816-only instruction
     .END
@@ -877,7 +953,7 @@ fn unmatched_macro_invocation() {
 
 #[test]
 fn variable_with_undefined_type() {
-    let source = r#"\
+    let source = r#"
     .LET foo = "1" ++ %false  ; The type of foo is ambiguous.
     .LET bar = foo + 3        ; No error should be generated here.
     "#;

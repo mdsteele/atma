@@ -1,3 +1,4 @@
+use super::assign::assemble_assignment;
 use super::check::{
     bigint_range, typecheck_dir_expr_as, typecheck_static_dir_expr_as,
 };
@@ -293,40 +294,7 @@ impl<'a> Assembler<'a> {
     }
 
     fn expand_assignment(&mut self, set_ast: AsmSetAst) -> AsmResult<()> {
-        let mut errs = Errs::<AsmError>::new();
-        let expr_span = set_ast.expression.span;
-        let (expr, expr_type, expr_static) =
-            errs.with(self.env.typecheck_expression(set_ast.expression));
-        let lvalue_span = set_ast.id.span;
-        let lvalue_name = set_ast.id.name.clone();
-        if let Some(lvalue_type) =
-            errs.ok(self.env.typecheck_lvalue(set_ast.id))
-        {
-            if expr_type.is_subtype_of(&lvalue_type) {
-                let decl_value = match expr_static {
-                    Ok(static_value) => AsmDeclValue::Static(static_value),
-                    Err(reason) => {
-                        errs.also(
-                            self.env.check_for_inevitable_eval_error(&reason),
-                        );
-                        AsmDeclValue::new_variable(
-                            &mut self.variables,
-                            expr,
-                            reason,
-                        )
-                    }
-                };
-                self.env.reassign_variable(lvalue_name, decl_value);
-            } else {
-                errs.push(AsmError::VariableTypeError {
-                    expr_loc: self.env.make_loc(expr_span),
-                    expr_type,
-                    lvalue_loc: self.env.make_loc(lvalue_span),
-                    lvalue_type,
-                });
-            }
-        }
-        errs.result()
+        assemble_assignment(&mut self.env, &mut self.variables, set_ast)
     }
 
     fn expand_charmap(&mut self, charmap_ast: AsmCharmapAst) -> AsmResult<()> {
