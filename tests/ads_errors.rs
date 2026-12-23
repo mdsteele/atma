@@ -20,9 +20,8 @@ fn ads_errors(source: &str) -> Vec<AdsError> {
     );
     let symbols = SymbolTable::default();
     let output = Vec::<u8>::new();
-    match AdsEnvironment::create(
-        &mut cache, path, source, system, &symbols, output,
-    ) {
+    let mut env = AdsEnvironment::create(system, &symbols, output);
+    match env.append_program(&mut cache, path, source) {
         Ok(_) => vec![],
         Err(errs) => errs.into_iter().collect::<Vec<_>>(),
     }

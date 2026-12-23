@@ -1,16 +1,15 @@
 use ariadne::{self, Label, ReportKind, Source};
-use atma::addr::{Addr, Align, Offset};
+use atma::addr::{Align, Offset};
 use atma::asm::{AsmError, assemble_source};
-use atma::bus::WatchKind;
-use atma::db::{AdsEnvironment, AdsError};
+use atma::db::{AdsEnvironment, AdsError, AdsTermination};
 use atma::error::{Errs, SourceError, SrcCache, SrcCacheError, SrcLoc};
 use atma::link::{LinkConfig, LinkError};
 use atma::obj::{BinaryIo, ObjFile};
 use atma::parse::SymbolTable;
-use atma::proc::SimBreak;
-use atma::system::{BinaryFormat, SimSystem, load_binary_with_format};
+use atma::system::{BinaryFormat, load_binary_with_format};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand};
+use rustyline::error::ReadlineError;
 use std::collections::hash_map;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{Debug, Display};
@@ -19,6 +18,8 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 //===========================================================================//
 
@@ -106,6 +107,15 @@ impl From<io::Error> for CliError {
     }
 }
 
+impl From<ReadlineError> for CliError {
+    fn from(error: ReadlineError) -> CliError {
+        match error {
+            ReadlineError::Io(error) => CliError::Io(error),
+            other => CliError::Io(io::Error::other(other)),
+        }
+    }
+}
+
 //===========================================================================//
 
 fn main() -> ExitCode {
@@ -132,11 +142,21 @@ fn run_cli() -> Result<(), ExitCode> {
             report_io_error(io_error);
             Err(ExitCode::FAILURE)
         }
-        Err(CliError::Source(cache, source_errors)) => {
-            report_source_errors(cache, source_errors);
+        Err(CliError::Source(mut cache, source_errors)) => {
+            report_source_errors(&mut cache, source_errors);
             Err(ExitCode::FAILURE)
         }
     }
+}
+
+fn set_interrupt_handler(
+    interrupted: Arc<AtomicBool>,
+) -> Result<(), CliError> {
+    ctrlc::set_handler(move || interrupted.store(true, Ordering::Relaxed))
+        .map_err(|error| match error {
+            ctrlc::Error::System(error) => CliError::Io(error),
+            other => CliError::Io(io::Error::other(other)),
+        })
 }
 
 //===========================================================================//
@@ -192,7 +212,7 @@ fn command_db(
     } else {
         SymbolTable::default()
     };
-    let mut system = {
+    let system = {
         let file = fs::File::open(&binary_path)?;
         load_binary_with_format(
             binary_format,
@@ -205,30 +225,24 @@ fn command_db(
         println!("{key}: {value}");
     }
     if let Some(ads_path) = opt_ads_path {
-        let mut ads_env = {
-            let src_path = Rc::<str>::from(ads_path.to_string_lossy());
-            let file = fs::File::open(&ads_path)?;
-            let source = io::read_to_string(file)?;
-            match AdsEnvironment::create(
-                &mut cache,
-                src_path,
-                &source,
-                system,
-                &symbols,
-                io::stdout(),
-            ) {
-                Ok(ads_env) => ads_env,
-                Err(ads_errors) => {
-                    let source_errors =
-                        ads_errors.map(AdsError::to_source_error);
-                    return Err(CliError::Source(cache, source_errors));
-                }
+        let file = fs::File::open(&ads_path)?;
+        let source = io::read_to_string(file)?;
+        let mut ads_env =
+            AdsEnvironment::create(system, &symbols, io::stdout());
+        let source_path = Rc::<str>::from(ads_path.to_string_lossy());
+        match ads_env.append_program(&mut cache, source_path, &source) {
+            Ok(()) => std::mem::drop(source),
+            Err(ads_errors) => {
+                let source_errors = ads_errors.map(AdsError::to_source_error);
+                return Err(CliError::Source(cache, source_errors));
             }
-        };
+        }
         loop {
             match ads_env.step() {
-                Ok(true) => return Ok(()),
-                Ok(false) => {}
+                Ok(AdsTermination::StillRunning) => {}
+                Ok(AdsTermination::ProcessorHalted)
+                | Ok(AdsTermination::ProgramFinished)
+                | Ok(AdsTermination::Exit) => return Ok(()),
                 Err(error) => {
                     let errs = Errs::one(error.to_source_error());
                     return Err(CliError::Source(cache, errs));
@@ -236,33 +250,51 @@ fn command_db(
             }
         }
     } else {
-        system.watch_address(Addr::from(0xfff7u16), WatchKind::Pc);
-        system.watch_address(Addr::from(0xfff9u16), WatchKind::Pc);
+        let mut ads_env =
+            AdsEnvironment::create(system, &symbols, io::stdout());
+        let interrupted = Arc::new(AtomicBool::new(false));
+        set_interrupt_handler(interrupted.clone())?;
+        let mut editor = rustyline::DefaultEditor::new()?;
+        let mut index = 0u64;
         loop {
-            let result = if system.is_mid_instruction() {
-                system.step()
-            } else {
-                let pc = system.pc();
-                let instruction = system.disassemble(pc).1;
-                let result = system.step();
-                println!(
-                    "${:04x} | {:16} {}",
-                    pc,
-                    instruction,
-                    format_registers(&system)
-                );
-                result
+            let path = Rc::<str>::from(format!("<{index}>"));
+            index += 1;
+            let code = match editor.readline(&format!("{path} ")) {
+                Ok(mut line) => {
+                    editor.add_history_entry(line.clone())?;
+                    line.push('\n');
+                    line
+                }
+                Err(ReadlineError::Eof) | Err(ReadlineError::Interrupted) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
             };
-            match result {
-                Ok(()) => {}
-                Err(SimBreak::Watchpoint(kind, id)) => {
-                    println!("Watchpoint: {kind:?} {id:?}");
-                    return Ok(());
+            cache.insert(path.clone(), code.clone());
+            match ads_env.append_program(&mut cache, path, &code) {
+                Ok(()) => {
+                    interrupted.store(false, Ordering::Relaxed);
+                    while !interrupted.load(Ordering::Relaxed) {
+                        match ads_env.step() {
+                            Ok(AdsTermination::StillRunning) => {}
+                            Ok(AdsTermination::ProcessorHalted) => break,
+                            Ok(AdsTermination::ProgramFinished) => break,
+                            Ok(AdsTermination::Exit) => return Ok(()),
+                            Err(error) => {
+                                report_source_error(
+                                    &mut cache,
+                                    error.to_source_error(),
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    ads_env.cancel();
                 }
-                Err(SimBreak::HaltOpcode(mnemonic, opcode)) => {
-                    println!("Halted by {mnemonic} opcode ${opcode:02x}");
-                    return Ok(());
-                }
+                Err(ads_errors) => report_source_errors(
+                    &mut cache,
+                    ads_errors.map(AdsError::to_source_error),
+                ),
             }
         }
     }
@@ -365,20 +397,6 @@ fn dump_object_file(obj: &ObjFile) {
 
 //===========================================================================//
 
-fn format_registers(system: &SimSystem) -> String {
-    system
-        .register_names(&system.selected_processor_name())
-        .iter()
-        .map(|name| {
-            let value = system.get_register(name).unwrap();
-            format!("{name}=${value:02x}")
-        })
-        .collect::<Vec<String>>()
-        .join(" ")
-}
-
-//===========================================================================//
-
 enum CacheEntry {
     Utf8(String),
     Source(ariadne::Source),
@@ -414,6 +432,10 @@ struct FileSrcCache {
 impl FileSrcCache {
     pub fn new() -> Self {
         Self { cache: HashMap::new() }
+    }
+
+    pub fn insert(&mut self, path: Rc<str>, contents: String) {
+        self.cache.insert(path, CacheEntry::Utf8(contents));
     }
 
     fn ensure_cached(
@@ -477,9 +499,9 @@ impl ariadne::Cache<Rc<str>> for FileSrcCache {
 
 //===========================================================================//
 
-fn report_source_errors(mut cache: FileSrcCache, errors: Errs<SourceError>) {
+fn report_source_errors(cache: &mut FileSrcCache, errors: Errs<SourceError>) {
     for error in errors {
-        report_source_error(&mut cache, error);
+        report_source_error(cache, error);
     }
 }
 

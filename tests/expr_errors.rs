@@ -23,14 +23,8 @@ fn expr_errors(expr_source: &str) -> Vec<ExprTypeError> {
     );
     let symbols = SymbolTable::default();
     let output = Vec::<u8>::new();
-    match AdsEnvironment::create(
-        &mut cache,
-        path,
-        &ads_source,
-        system,
-        &symbols,
-        output,
-    ) {
+    let mut env = AdsEnvironment::create(system, &symbols, output);
+    match env.append_program(&mut cache, path, &ads_source) {
         Ok(_) => vec![],
         Err(errs) => errs
             .into_iter()

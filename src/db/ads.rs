@@ -1,3 +1,4 @@
+use super::env::AdsTypeEnv;
 use super::error::{AdsResult, AdsRuntimeError};
 use super::inst::{AdsFrameRef, AdsInstruction};
 use super::prog::AdsProgram;
@@ -12,6 +13,20 @@ use num_bigint::BigInt;
 use std::collections::HashMap;
 use std::io::Write;
 use std::rc::Rc;
+
+//===========================================================================//
+
+/// Indicates whether and why the ADS program has terminated.
+pub enum AdsTermination {
+    /// The program is still running.
+    StillRunning,
+    /// The simulated processor has halted.
+    ProcessorHalted,
+    /// The program has finished running.
+    ProgramFinished,
+    /// The program executed an `exit` command.
+    Exit,
+}
 
 //===========================================================================//
 
@@ -45,6 +60,7 @@ struct HandlerData {
 /// An in-progress execution of an Atma Debugger Script program.
 pub struct AdsEnvironment<W> {
     system: SimSystem,
+    env: AdsTypeEnv,
     program: AdsProgram,
     pc: usize,
     value_stack: Vec<ExprValue>,
@@ -57,33 +73,61 @@ pub struct AdsEnvironment<W> {
 impl<W: Write> AdsEnvironment<W> {
     /// Creates a new execution of the given program.
     pub fn create(
-        cache: &mut dyn SrcCache,
-        src_path: Rc<str>,
-        source: &str,
         system: SimSystem,
         symbols: &SymbolTable,
         output: W,
-    ) -> AdsResult<Self> {
-        let program = AdsProgram::compile_source(
-            cache, src_path, source, &system, symbols,
-        )?;
-        Ok(Self {
+    ) -> Self {
+        let env = AdsTypeEnv::new(&system, symbols);
+        Self {
             system,
-            program,
+            env,
+            program: AdsProgram { instructions: vec![] },
             pc: 0,
             value_stack: Vec::new(),
             call_stack: Vec::new(),
             handler_stack: Vec::new(),
             handlers: HashMap::new(),
             output,
-        })
+        }
+    }
+
+    /// Compiles the given source code and appends it to the current program.
+    ///
+    /// If the source code fails to compile, returns an error and has no other
+    /// effect.
+    pub fn append_program(
+        &mut self,
+        cache: &mut dyn SrcCache,
+        source_path: Rc<str>,
+        source_code: &str,
+    ) -> AdsResult<()> {
+        self.env.set_root_path(source_path);
+        let mut program =
+            AdsProgram::compile_source(cache, &mut self.env, source_code)?;
+        self.program.instructions.append(&mut program.instructions);
+        Ok(())
+    }
+
+    /// Cancels execution of the current program: returns execution state to
+    /// the root scope, and jumps the PC to the end of the program.
+    pub fn cancel(&mut self) {
+        self.call_stack.clear();
+        let (root_handlers, root_vars) = self.env.root_handlers_and_vars();
+        debug_assert!(self.value_stack.len() >= root_vars);
+        self.value_stack.truncate(root_vars);
+        debug_assert!(self.handler_stack.len() >= root_handlers);
+        while self.handler_stack.len() > root_handlers {
+            self.pop_handler();
+        }
+        self.pc = self.program.instructions.len();
     }
 
     /// Executes the next instruction in the program.
-    ///
-    /// Returns `Ok(true)` if execution is finished, or `Ok(false)` if
-    /// execution should continue, or `Err(...)` if an error occurs.
-    pub fn step(&mut self) -> Result<bool, AdsRuntimeError> {
+    pub fn step(&mut self) -> Result<AdsTermination, AdsRuntimeError> {
+        debug_assert!(self.pc <= self.program.instructions.len());
+        if self.pc == self.program.instructions.len() {
+            return Ok(AdsTermination::ProgramFinished);
+        }
         match &self.program.instructions[self.pc] {
             AdsInstruction::Apply { context, arg_span } => {
                 debug_assert!(self.value_stack.len() >= 2);
@@ -141,7 +185,7 @@ impl<W: Write> AdsEnvironment<W> {
                     message,
                 });
             }
-            AdsInstruction::Exit => return Ok(true),
+            AdsInstruction::Exit => return Ok(AdsTermination::Exit),
             AdsInstruction::ExpandTuple => {
                 let values = self.value_stack.pop().unwrap().unwrap_tuple();
                 self.value_stack.extend(values.iter().cloned());
@@ -215,16 +259,7 @@ impl<W: Write> AdsEnvironment<W> {
                 self.value_stack.push(ExprValue::Tuple(Rc::from(items)));
             }
             AdsInstruction::PopHandler => {
-                debug_assert!(!self.handler_stack.is_empty());
-                let id = self.handler_stack.pop().unwrap();
-                debug_assert!(self.handlers.contains_key(&id));
-                let handlers = self.handlers.get_mut(&id).unwrap();
-                debug_assert!(!handlers.is_empty());
-                handlers.pop();
-                if handlers.is_empty() {
-                    self.handlers.remove(&id);
-                    self.system.unwatch(id);
-                }
+                self.pop_handler();
             }
             AdsInstruction::PopValue => {
                 debug_assert!(!self.value_stack.is_empty());
@@ -259,7 +294,7 @@ impl<W: Write> AdsEnvironment<W> {
                 if self.system.is_mid_instruction() {
                     return Ok(self.step_processor());
                 }
-                return Ok(false);
+                return Ok(AdsTermination::StillRunning);
             }
             &AdsInstruction::RotateValues(count, by) => {
                 debug_assert!(self.value_stack.len() >= count);
@@ -392,14 +427,14 @@ impl<W: Write> AdsEnvironment<W> {
             }
         }
         self.pc += 1;
-        Ok(false)
+        Ok(AdsTermination::StillRunning)
     }
 
     /// Steps the current processor forward by one instruction, then returns
-    /// true if the processor is now halted, false otherwise.
-    fn step_processor(&mut self) -> bool {
+    /// whether the processor is still running.
+    fn step_processor(&mut self) -> AdsTermination {
         match self.system.step() {
-            Ok(()) => false,
+            Ok(()) => AdsTermination::StillRunning,
             Err(SimBreak::Watchpoint(kind, id)) => {
                 eprintln!("{kind:?} watchpoint reached");
                 debug_assert!(self.handlers.contains_key(&id));
@@ -412,18 +447,21 @@ impl<W: Write> AdsEnvironment<W> {
                     return_address: self.pc,
                 });
                 self.pc = data.destination_address;
-                false
+                AdsTermination::StillRunning
             }
             Err(SimBreak::HaltOpcode(mnemonic, opcode)) => {
                 eprintln!("Halted by {mnemonic} opcode ${opcode:02x}");
-                true
+                AdsTermination::ProcessorHalted
             }
         }
     }
 
-    fn jump(&mut self, offset: isize) -> Result<bool, AdsRuntimeError> {
+    fn jump(
+        &mut self,
+        offset: isize,
+    ) -> Result<AdsTermination, AdsRuntimeError> {
         self.pc = self.destination(offset);
-        Ok(false)
+        Ok(AdsTermination::StillRunning)
     }
 
     fn destination(&self, offset: isize) -> usize {
@@ -442,6 +480,16 @@ impl<W: Write> AdsEnvironment<W> {
                 Addr::wrap_bigint(&address)
             }
             _ => unreachable!(),
+        }
+    }
+
+    fn pop_handler(&mut self) {
+        let id = self.handler_stack.pop().unwrap();
+        let handlers = self.handlers.get_mut(&id).unwrap();
+        let _handler_data = handlers.pop().unwrap();
+        if handlers.is_empty() {
+            self.handlers.remove(&id);
+            self.system.unwatch(id);
         }
     }
 
@@ -469,9 +517,10 @@ impl<W: Write> AdsEnvironment<W> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdsEnvironment, SimSystem};
+    use super::{AdsEnvironment, AdsTermination};
     use crate::error::StrSrcCache;
     use crate::parse::SymbolTable;
+    use crate::system::SimSystem;
     use std::rc::Rc;
 
     fn make_env<'a>(
@@ -482,17 +531,16 @@ mod tests {
         let path = Rc::<str>::from("input");
         let system = SimSystem::with_nop_cpu();
         let symbols = SymbolTable::default();
-        AdsEnvironment::create(
-            &mut cache, path, source, system, &symbols, output,
-        )
-        .unwrap()
+        let mut env = AdsEnvironment::create(system, &symbols, output);
+        env.append_program(&mut cache, path, source).unwrap();
+        env
     }
 
     #[test]
     fn empty_program_finishes_in_one_step() {
         let mut output = Vec::<u8>::new();
         let mut ads = make_env("", &mut output);
-        assert!(matches!(ads.step(), Ok(true)));
+        assert!(matches!(ads.step(), Ok(AdsTermination::ProgramFinished)));
         assert_eq!(String::from_utf8(output).unwrap(), "");
     }
 }

@@ -12,9 +12,7 @@ use crate::expr::{
 use crate::parse::{
     AdsStmtAst, AssignOpAst, AssignOpKind, BreakpointAst, CompoundIdAst,
     DeclarationKind, ExprAst, IdentifierAst, LValueAst, LValueAstNode,
-    SymbolTable,
 };
-use crate::system::SimSystem;
 use num_bigint::BigInt;
 use std::path::Path;
 use std::rc::Rc;
@@ -30,16 +28,13 @@ impl AdsProgram {
     /// Reads an Atma Debugger Script program from a file.
     pub fn compile_source(
         cache: &mut dyn SrcCache,
-        src_path: Rc<str>,
+        env: &mut AdsTypeEnv,
         source_code: &str,
-        system: &SimSystem,
-        symbols: &SymbolTable,
     ) -> AdsResult<AdsProgram> {
-        let mut compiler = AdsCompiler::new(cache, src_path, system, symbols);
+        let mut compiler = AdsCompiler::new(cache, env);
         let module = compiler.env.parse_source(source_code)?;
         let mut instructions = Vec::<AdsInstruction>::new();
         compiler.compile_statements(module.statements, &mut instructions)?;
-        instructions.push(AdsInstruction::Exit);
         Ok(AdsProgram { instructions })
     }
 }
@@ -48,17 +43,15 @@ impl AdsProgram {
 
 struct AdsCompiler<'a> {
     cache: &'a mut dyn SrcCache,
-    env: AdsTypeEnv<'a>,
+    env: &'a mut AdsTypeEnv,
 }
 
 impl<'a> AdsCompiler<'a> {
     fn new(
         cache: &'a mut dyn SrcCache,
-        root_path: Rc<str>,
-        system: &'a SimSystem,
-        symbols: &SymbolTable,
+        env: &'a mut AdsTypeEnv,
     ) -> AdsCompiler<'a> {
-        AdsCompiler { cache, env: AdsTypeEnv::new(root_path, system, symbols) }
+        AdsCompiler { cache, env }
     }
 
     fn compile_statements(
@@ -1093,7 +1086,7 @@ impl<'a> AdsCompiler<'a> {
         subexpr_type: &ExprType,
         out: &mut Vec<AdsInstruction>,
     ) -> AdsResult<()> {
-        let mut decl = LValueDecl { env: &mut self.env, depth: 1, out };
+        let mut decl = LValueDecl { env: self.env, depth: 1, out };
         let result = decl.declare_lvalue(
             lvalue_ast,
             full_expr_span,
@@ -1128,13 +1121,13 @@ impl<'a> AdsCompiler<'a> {
 
 //===========================================================================//
 
-struct LValueDecl<'a, 'b> {
-    env: &'b mut AdsTypeEnv<'a>,
+struct LValueDecl<'a> {
+    env: &'a mut AdsTypeEnv,
     depth: usize,
-    out: &'b mut Vec<AdsInstruction>,
+    out: &'a mut Vec<AdsInstruction>,
 }
 
-impl<'a, 'b> DeclareEnv for LValueDecl<'a, 'b> {
+impl<'a> DeclareEnv for LValueDecl<'a> {
     type DeclData = AdsDeclKind;
     type Error = AdsError;
 
@@ -1244,22 +1237,22 @@ enum LValueRead<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AdsFrameRef, AdsInstruction, AdsProgram, ExprValue, SimSystem,
-    };
+    use super::super::env::AdsTypeEnv;
+    use super::super::inst::{AdsFrameRef, AdsInstruction};
+    use super::AdsProgram;
     use crate::addr::BitWidth;
     use crate::bus::{WatchKind, new_open_bus};
     use crate::error::StrSrcCache;
-    use crate::expr::ExprBinOp;
+    use crate::expr::{ExprBinOp, ExprValue};
     use crate::parse::SymbolTable;
     use crate::proc::Mos6502;
+    use crate::system::SimSystem;
     use num_bigint::BigInt;
     use std::assert_matches;
     use std::rc::Rc;
 
     fn compile(source: &str) -> Vec<AdsInstruction> {
         let mut cache = StrSrcCache::new();
-        let path = Rc::<str>::from("input");
         let bus = new_open_bus(BitWidth::SIXTEEN);
         let cpu = Mos6502::new();
         let system = SimSystem::new(
@@ -1267,7 +1260,8 @@ mod tests {
             Vec::new(),
         );
         let symbols = SymbolTable::default();
-        AdsProgram::compile_source(&mut cache, path, source, &system, &symbols)
+        let mut env = AdsTypeEnv::new(&system, &symbols);
+        AdsProgram::compile_source(&mut cache, &mut env, source)
             .unwrap()
             .instructions
     }
@@ -1278,15 +1272,12 @@ mod tests {
 
     #[test]
     fn empty_program() {
-        assert_matches!(compile("").as_slice(), [AdsInstruction::Exit]);
+        assert_matches!(compile("").as_slice(), []);
     }
 
     #[test]
     fn if_false_statement() {
-        assert_matches!(
-            compile("if %false {\nprint 1\n}\n").as_slice(),
-            [AdsInstruction::Exit]
-        );
+        assert_matches!(compile("if %false {\nprint 1\n}\n").as_slice(), []);
     }
 
     #[test]
@@ -1294,7 +1285,6 @@ mod tests {
         assert_matches!(compile("if %true {\nprint 1\n}\n").as_slice(), [
             AdsInstruction::PushValue(int_value_1),
             AdsInstruction::Print { .. },
-            AdsInstruction::Exit,
         ] if *int_value_1 == int_value(1));
     }
 
@@ -1306,7 +1296,6 @@ mod tests {
             AdsInstruction::BinOp { binop: ExprBinOp::CmpEq, .. },
             AdsInstruction::BranchUnless(1),
             AdsInstruction::Exit,
-            AdsInstruction::Exit,
         ] if *int_value_1 == int_value(1));
     }
 
@@ -1317,7 +1306,6 @@ mod tests {
         assert_matches!(instructions.as_slice(), [
             AdsInstruction::PushValue(int_value_2),
             AdsInstruction::Print { .. },
-            AdsInstruction::Exit,
         ] if *int_value_2 == int_value(2));
     }
 
@@ -1328,7 +1316,6 @@ mod tests {
         assert_matches!(instructions.as_slice(), [
             AdsInstruction::PushValue(int_value_1),
             AdsInstruction::Print { .. },
-            AdsInstruction::Exit,
         ] if *int_value_1 == int_value(1));
     }
 
@@ -1345,7 +1332,6 @@ mod tests {
             AdsInstruction::Jump(2),
             AdsInstruction::PushValue(int_value_2),
             AdsInstruction::Print { .. },
-            AdsInstruction::Exit,
         ] if *int_value_1 == int_value(1) && *int_value_2 == int_value(2));
     }
 
@@ -1353,7 +1339,6 @@ mod tests {
     fn let_statement() {
         assert_matches!(compile("let x = 5\n").as_slice(), [
             AdsInstruction::PushValue(int_value_5),
-            AdsInstruction::Exit,
         ] if *int_value_5 == int_value(5));
     }
 
@@ -1361,7 +1346,7 @@ mod tests {
     fn let_statement_with_pc() {
         assert_matches!(
             compile("let x = pc\n").as_slice(),
-            [AdsInstruction::GetPc, AdsInstruction::Exit]
+            [AdsInstruction::GetPc]
         );
     }
 
@@ -1370,24 +1355,19 @@ mod tests {
         assert_matches!(compile("print 42\n").as_slice(), [
             AdsInstruction::PushValue(int_value_42),
             AdsInstruction::Print { .. },
-            AdsInstruction::Exit,
         ] if *int_value_42 == int_value(42));
     }
 
     #[test]
     fn relax_statement() {
-        assert_matches!(compile("relax\n").as_slice(), [AdsInstruction::Exit]);
+        assert_matches!(compile("relax\n").as_slice(), []);
     }
 
     #[test]
     fn run_statement() {
         assert_matches!(
             compile("run\n").as_slice(),
-            [
-                AdsInstruction::Step,
-                AdsInstruction::Jump(-2),
-                AdsInstruction::Exit,
-            ]
+            [AdsInstruction::Step, AdsInstruction::Jump(-2),]
         );
     }
 
@@ -1397,16 +1377,12 @@ mod tests {
             AdsInstruction::PushValue(int_value_1),
             AdsInstruction::PushValue(int_value_2),
             AdsInstruction::SetValue(AdsFrameRef(0), 0),
-            AdsInstruction::Exit,
         ] if *int_value_1 == int_value(1) && *int_value_2 == int_value(2));
     }
 
     #[test]
     fn step_statement() {
-        assert_matches!(
-            compile("step\n").as_slice(),
-            [AdsInstruction::Step, AdsInstruction::Exit]
-        );
+        assert_matches!(compile("step\n").as_slice(), [AdsInstruction::Step]);
     }
 
     #[test]
@@ -1420,27 +1396,19 @@ mod tests {
             AdsInstruction::Print { .. },
             AdsInstruction::Return,
             AdsInstruction::Step,
-            AdsInstruction::Exit,
         ] if *int_value_1 == int_value(1) && *int_value_255 == int_value(255));
     }
 
     #[test]
     fn while_false_statement() {
-        assert_matches!(
-            compile("while %false {\nstep\n}\n").as_slice(),
-            [AdsInstruction::Exit]
-        );
+        assert_matches!(compile("while %false {\nstep\n}\n").as_slice(), []);
     }
 
     #[test]
     fn while_true_statement() {
         assert_matches!(
             compile("while %true {\nstep\n}\n").as_slice(),
-            [
-                AdsInstruction::Step,
-                AdsInstruction::Jump(-2),
-                AdsInstruction::Exit,
-            ]
+            [AdsInstruction::Step, AdsInstruction::Jump(-2)]
         );
     }
 
@@ -1453,7 +1421,6 @@ mod tests {
             AdsInstruction::PushValue(int_value_5),
             AdsInstruction::BinOp { binop: ExprBinOp::CmpLt, .. },
             AdsInstruction::BranchIf(-5),
-            AdsInstruction::Exit,
         ] if *int_value_5 == int_value(5));
     }
 }

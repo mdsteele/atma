@@ -1,4 +1,4 @@
-use atma::db::AdsEnvironment;
+use atma::db::{AdsEnvironment, AdsTermination};
 use atma::error::StrSrcCache;
 use atma::parse::SymbolTable;
 use atma::system::SimSystem;
@@ -20,15 +20,16 @@ fn make_nop_proc_env<'a>(
         Vec::new(),
     );
     let symbols = SymbolTable::default();
-    AdsEnvironment::create(&mut cache, path, source, system, &symbols, output)
-        .unwrap()
+    let mut env = AdsEnvironment::create(system, &symbols, output);
+    env.append_program(&mut cache, path, source).unwrap();
+    env
 }
 
 fn run_to_completion<W: Write>(env: &mut AdsEnvironment<W>) {
     loop {
         match env.step() {
-            Ok(true) => break,
-            Ok(false) => {}
+            Ok(AdsTermination::StillRunning) => {}
+            Ok(_) => break,
             Err(err) => panic!("{err:?}"),
         }
     }

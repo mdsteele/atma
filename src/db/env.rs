@@ -11,7 +11,7 @@ use crate::parse::AdsModuleAst;
 use crate::parse::{ExprAst, HereLabelKind, IdentifierAst, SymbolTable};
 use crate::system::SimSystem;
 use num_bigint::BigInt;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 //===========================================================================//
@@ -236,25 +236,29 @@ impl AdsScope {
 
 //===========================================================================//
 
-pub(super) struct AdsTypeEnv<'a> {
-    system: &'a SimSystem,
+pub(super) struct AdsTypeEnv {
+    proc_registers: BTreeMap<Rc<str>, &'static [&'static str]>,
     builtins: HashMap<Rc<str>, (ExprValue, ExprType)>,
     symbols: HashMap<Rc<str>, ExprLabel>,
     context_stack: Vec<Rc<AdsSrcContext>>,
     frame_stack: Vec<Vec<AdsScope>>,
 }
 
-impl<'a> AdsTypeEnv<'a> {
-    pub fn new(
-        root_path: Rc<str>,
-        system: &'a SimSystem,
-        symbols: &SymbolTable,
-    ) -> AdsTypeEnv<'a> {
-        let root_context = Rc::new(AdsSrcContext::root(root_path));
+impl AdsTypeEnv {
+    pub fn new(system: &SimSystem, symbols: &SymbolTable) -> AdsTypeEnv {
+        let proc_registers = system
+            .processor_names()
+            .into_iter()
+            .map(|proc| {
+                let regs = system.register_names(&proc);
+                (proc, regs)
+            })
+            .collect();
+        let root_context = Rc::new(AdsSrcContext::root(Rc::from("")));
         let default_proc_name = system.selected_processor_name();
         let root_scope = AdsScope::new(0, default_proc_name);
         AdsTypeEnv {
-            system,
+            proc_registers,
             builtins: make_global_builtin_values(),
             symbols: collect_symbols(symbols),
             context_stack: vec![root_context],
@@ -268,6 +272,18 @@ impl<'a> AdsTypeEnv<'a> {
 
     fn current_scope_mut(&mut self) -> &mut AdsScope {
         self.frame_stack.last_mut().unwrap().last_mut().unwrap()
+    }
+
+    pub fn root_handlers_and_vars(&self) -> (usize, usize) {
+        assert_eq!(self.frame_stack.len(), 1);
+        assert_eq!(self.frame_stack[0].len(), 1);
+        let root_scope = self.current_scope();
+        (root_scope.num_handlers, root_scope.num_variables)
+    }
+
+    pub fn set_root_path(&mut self, new_root_path: Rc<str>) {
+        assert_eq!(self.context_stack.len(), 1);
+        self.context_stack[0] = Rc::new(AdsSrcContext::root(new_root_path));
     }
 
     pub fn current_src_path(&self) -> &Rc<str> {
@@ -411,19 +427,19 @@ impl<'a> AdsTypeEnv<'a> {
 
     /// Returns a sorted list of all processor names in the simulated system.
     pub fn processor_names(&self) -> Vec<Rc<str>> {
-        self.system.processor_names()
+        self.proc_registers.keys().cloned().collect()
     }
 
     /// Returns true if the simulated system contains a processor with the
     /// given name.
     pub fn contains_processor(&self, proc_name: &str) -> bool {
-        self.system.contains_processor(proc_name)
+        self.proc_registers.contains_key(proc_name)
     }
 
     /// Returns a list of register names for the current processor in the
     /// current scope.
     pub fn get_register_names(&self) -> &'static [&'static str] {
-        self.system.register_names(&self.current_scope().proc_name)
+        self.proc_registers[&self.current_scope().proc_name]
     }
 
     pub fn get_variable(&self, name: &Rc<str>) -> Option<AdsVariable<'_>> {
@@ -461,7 +477,7 @@ impl<'a> AdsTypeEnv<'a> {
     }
 }
 
-impl<'a> ExprEnv for AdsTypeEnv<'a> {
+impl ExprEnv for AdsTypeEnv {
     type Op = AdsInstruction;
 
     fn typecheck_here_label(
@@ -627,7 +643,7 @@ mod tests {
         let path = Rc::<str>::from("input");
         let system = SimSystem::with_nop_cpu();
         let symbols = SymbolTable::default();
-        let mut env = AdsTypeEnv::new(path.clone(), &system, &symbols);
+        let mut env = AdsTypeEnv::new(&system, &symbols);
         env.add_declaration(
             AdsDeclKind::Immutable(Rc::new(
                 ExprNotStaticReason::Fiat.context(&path),
@@ -661,7 +677,7 @@ mod tests {
     fn typecheck_int_literal_expr() {
         let system = SimSystem::with_nop_cpu();
         let symbols = SymbolTable::default();
-        let env = AdsTypeEnv::new(Rc::from("input"), &system, &symbols);
+        let env = AdsTypeEnv::new(&system, &symbols);
         let (instructions, expr_type, expr_static) =
             env.typecheck_expression(int_ast(42, 0..2)).unwrap();
         assert_eq!(expr_type, ExprType::Integer);
