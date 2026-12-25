@@ -1,4 +1,5 @@
 use atma::obj::ObjFile;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 //===========================================================================//
@@ -8,7 +9,8 @@ fn assemble(source: &str) -> ObjFile {
     let asm_source = Rc::<str>::from(source);
     let mut cache = atma::error::StrSrcCache::new();
     cache.add_source(asm_path.clone(), asm_source.clone());
-    atma::asm::assemble_source(&mut cache, asm_path, &asm_source).unwrap()
+    let cfg = HashMap::new();
+    atma::asm::assemble_source(&mut cache, cfg, asm_path, &asm_source).unwrap()
 }
 
 fn static_data(obj_file: ObjFile) -> Vec<Vec<u8>> {

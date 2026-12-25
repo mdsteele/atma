@@ -384,6 +384,35 @@ impl<T: BinaryIo> BinaryIo for Box<[T]> {
     }
 }
 
+impl<K: BinaryIo + Hash + Ord, V: BinaryIo> BinaryIo for HashMap<K, V> {
+    fn read_from<R: io::BufRead>(
+        decoder: &mut Decoder<R>,
+    ) -> io::Result<Self> {
+        let len = usize::read_from(decoder)?;
+        let mut map = HashMap::<K, V>::new();
+        for _ in 0..len {
+            let key = K::read_from(decoder)?;
+            let value = V::read_from(decoder)?;
+            map.insert(key, value);
+        }
+        Ok(map)
+    }
+
+    fn write_to<W: io::Write>(
+        &self,
+        encoder: &mut Encoder<W>,
+    ) -> io::Result<()> {
+        self.len().write_to(encoder)?;
+        let mut pairs = self.iter().collect::<Vec<_>>();
+        pairs.sort_unstable_by_key(|pair| pair.0);
+        for (key, value) in pairs {
+            key.write_to(encoder)?;
+            value.write_to(encoder)?;
+        }
+        Ok(())
+    }
+}
+
 impl<T: BinaryIo> BinaryIo for Option<T> {
     fn read_from<R: io::BufRead>(
         decoder: &mut Decoder<R>,
@@ -756,6 +785,7 @@ mod tests {
     use super::{BinaryIo, Decoder, Encoder, assert_round_trips};
     use crate::addr::{Addr, Align, Offset, Size};
     use num_bigint::{BigInt, BigUint};
+    use std::collections::HashMap;
     use std::rc::Rc;
 
     #[test]
@@ -858,6 +888,15 @@ mod tests {
         assert_round_trips(Offset::from(0xfaceu16));
         assert_round_trips(Offset::from(0x12345678u32));
         assert_round_trips(Offset::MAX);
+    }
+
+    #[test]
+    fn round_trip_hash_map() {
+        assert_round_trips(HashMap::<Addr, Offset>::new());
+        assert_round_trips(HashMap::<Rc<str>, Rc<str>>::from_iter([
+            (Rc::from("foo"), Rc::from("bar")),
+            (Rc::from("spam"), Rc::from("eggs")),
+        ]));
     }
 
     #[test]

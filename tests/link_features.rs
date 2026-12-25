@@ -1,6 +1,7 @@
 use atma::asm::assemble_source;
 use atma::link::{LinkConfig, LinkedBinary};
 use atma::obj::ObjFile;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 //===========================================================================//
@@ -14,14 +15,16 @@ fn link_binary(config_source: &str, asm_sources: &[&str]) -> LinkedBinary {
             let asm_path = Rc::<str>::from(format!("asm{index}"));
             let asm_source = Rc::<str>::from(*asm_source);
             cache.add_source(asm_path.clone(), asm_source.clone());
-            assemble_source(&mut cache, asm_path, &asm_source).unwrap()
+            let cfg = HashMap::new();
+            assemble_source(&mut cache, cfg, asm_path, &asm_source).unwrap()
         })
         .collect::<Vec<ObjFile>>();
     let config = {
         let config_path = Rc::<str>::from("config");
         let config_source = Rc::<str>::from(config_source);
         cache.add_source(config_path.clone(), config_source.clone());
-        LinkConfig::from_source(&mut cache, config_path, &config_source)
+        let cfg = HashMap::new();
+        LinkConfig::from_source(&mut cache, cfg, config_path, &config_source)
             .unwrap()
     };
     config.link_objects(obj_files).unwrap()

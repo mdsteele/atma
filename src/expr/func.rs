@@ -1,3 +1,4 @@
+use super::env::ExprEvalEnv;
 use super::value::ExprValue;
 use crate::error::{SourceError, SrcLoc};
 use crate::obj::{BinaryIo, Decoder, Encoder};
@@ -12,27 +13,28 @@ use std::rc::Rc;
 //===========================================================================//
 
 const TAG_ATAN2: u8 = 0;
-const TAG_COS: u8 = 1;
-const TAG_DIVC: u8 = 2;
-const TAG_DIVF: u8 = 3;
-const TAG_DIVR: u8 = 4;
-const TAG_DIVU: u8 = 5;
-const TAG_DIVX: u8 = 6;
-const TAG_DIVZ: u8 = 7;
-const TAG_ERROR: u8 = 8;
-const TAG_LOG2C: u8 = 9;
-const TAG_LOG2F: u8 = 10;
-const TAG_LOG2X: u8 = 11;
-const TAG_MODC: u8 = 12;
-const TAG_MODF: u8 = 13;
-const TAG_MODR: u8 = 14;
-const TAG_MODU: u8 = 15;
-const TAG_MODZ: u8 = 16;
-const TAG_SIN: u8 = 17;
-const TAG_SQRTC: u8 = 18;
-const TAG_SQRTF: u8 = 19;
-const TAG_SQRTR: u8 = 20;
-const TAG_SQRTX: u8 = 21;
+const TAG_CFG: u8 = 1;
+const TAG_COS: u8 = 2;
+const TAG_DIVC: u8 = 3;
+const TAG_DIVF: u8 = 4;
+const TAG_DIVR: u8 = 5;
+const TAG_DIVU: u8 = 6;
+const TAG_DIVX: u8 = 7;
+const TAG_DIVZ: u8 = 8;
+const TAG_ERROR: u8 = 9;
+const TAG_LOG2C: u8 = 10;
+const TAG_LOG2F: u8 = 11;
+const TAG_LOG2X: u8 = 12;
+const TAG_MODC: u8 = 13;
+const TAG_MODF: u8 = 14;
+const TAG_MODR: u8 = 15;
+const TAG_MODU: u8 = 16;
+const TAG_MODZ: u8 = 17;
+const TAG_SIN: u8 = 18;
+const TAG_SQRTC: u8 = 19;
+const TAG_SQRTF: u8 = 20;
+const TAG_SQRTR: u8 = 21;
+const TAG_SQRTX: u8 = 22;
 
 //===========================================================================//
 
@@ -47,6 +49,9 @@ pub enum ExprFunc {
     /// (Effectively, if the `d` specifies the number of "degrees" in a full
     /// circle, then the return value is measured in "degrees".)
     Atan2,
+    /// Returns the config string value for the given string key, or the empty
+    /// string if no config value is set for that key.
+    Cfg,
     /// Integer cosine; takes a triple of integers `(t, d, a)`, and returns
     /// `cos(t / d) * a` rounded to the nearest integer (using true division,
     /// not integer division).
@@ -156,8 +161,9 @@ pub enum ExprFunc {
 
 impl ExprFunc {
     /// Calls this function on the given argument.
-    pub fn call(
+    pub(crate) fn call(
         &self,
+        env: &dyn ExprEvalEnv,
         arg: ExprValue,
     ) -> Result<ExprValue, ExprFuncEvalError> {
         match self {
@@ -167,6 +173,9 @@ impl ExprFunc {
                 let res = multiply(radians / std::f64::consts::TAU, &mul);
                 Ok(ExprValue::Integer(res.mod_floor(&mul)))
             }
+            Self::Cfg => Ok(ExprValue::String(
+                env.get_config_value(&get_str(arg)?).unwrap_or_default(),
+            )),
             Self::Cos => {
                 let (radians, amp) = get_sin_cos_args(arg)?;
                 Ok(ExprValue::Integer(multiply(radians.cos(), &amp)))
@@ -285,6 +294,7 @@ impl ExprFunc {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Atan2 => "%atan2",
+            Self::Cfg => "%cfg",
             Self::Cos => "%cos",
             Self::Divc => "%divc",
             Self::Divf => "%divf",
@@ -316,6 +326,7 @@ impl BinaryIo for ExprFunc {
     ) -> io::Result<Self> {
         match u8::read_from(decoder)? {
             TAG_ATAN2 => Ok(ExprFunc::Atan2),
+            TAG_CFG => Ok(ExprFunc::Cfg),
             TAG_COS => Ok(ExprFunc::Cos),
             TAG_DIVC => Ok(ExprFunc::Divc),
             TAG_DIVF => Ok(ExprFunc::Divf),
@@ -350,6 +361,7 @@ impl BinaryIo for ExprFunc {
     ) -> io::Result<()> {
         let tag = match self {
             Self::Atan2 => TAG_ATAN2,
+            Self::Cfg => TAG_CFG,
             Self::Cos => TAG_COS,
             Self::Divc => TAG_DIVC,
             Self::Divf => TAG_DIVF,
@@ -612,9 +624,10 @@ fn to_float(int: &BigInt) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{ExprFunc, ExprFuncEvalError};
-    use crate::expr::ExprValue;
+    use crate::expr::{ExprEvalEnv, ExprValue};
     use crate::obj::assert_round_trips;
     use num_bigint::{BigInt, BigUint};
+    use std::collections::HashMap;
     use std::rc::Rc;
 
     fn int_value(value: i32) -> ExprValue {
@@ -637,96 +650,124 @@ mod tests {
         ExprValue::String(Rc::from(value))
     }
 
+    #[derive(Default)]
+    struct TestEvalEnv {
+        cfg: HashMap<&'static str, Rc<str>>,
+    }
+
+    impl ExprEvalEnv for TestEvalEnv {
+        fn get_config_value(&self, key: &str) -> Option<Rc<str>> {
+            self.cfg.get(key).cloned()
+        }
+    }
+
+    fn call(
+        func: ExprFunc,
+        arg: ExprValue,
+    ) -> Result<ExprValue, ExprFuncEvalError> {
+        func.call(&TestEvalEnv::default(), arg)
+    }
+
+    #[test]
+    fn call_cfg_func() {
+        let func = ExprFunc::Cfg;
+        let env = TestEvalEnv {
+            cfg: HashMap::from_iter([("foo", Rc::from("bar"))]),
+        };
+        assert_eq!(func.call(&env, str_value("foo")), Ok(str_value("bar")));
+        assert_eq!(func.call(&env, str_value("baz")), Ok(str_value("")));
+    }
+
     #[test]
     fn call_divc_func() {
         let func = ExprFunc::Divc;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(3)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(3)));
     }
 
     #[test]
     fn call_divf_func() {
         let func = ExprFunc::Divf;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(2)));
     }
 
     #[test]
     fn call_divr_func() {
         let func = ExprFunc::Divr;
-        assert_eq!(func.call(int_pair(4, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(8, 3)), Ok(int_value(3)));
-        assert_eq!(func.call(int_pair(-4, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-8, 3)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(4, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(8, -3)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(-4, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-8, -3)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(4, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(8, 3)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(-4, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-8, 3)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(4, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(8, -3)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(-4, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-8, -3)), Ok(int_value(3)));
         // Break ties by rounding quotient away from zero:
-        assert_eq!(func.call(int_pair(5, 2)), Ok(int_value(3)));
-        assert_eq!(func.call(int_pair(-5, 2)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(5, -2)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(-5, -2)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(5, 2)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(-5, 2)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(5, -2)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(-5, -2)), Ok(int_value(3)));
     }
 
     #[test]
     fn call_divu_func() {
         let func = ExprFunc::Divu;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-3)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(3)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-3)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(3)));
     }
 
     #[test]
     fn call_divx_func() {
         let func = ExprFunc::Divx;
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(2)));
         assert_eq!(
-            func.call(int_pair(5, 3)),
+            call(func, int_pair(5, 3)),
             Err(ExprFuncEvalError::InexactDivision(
                 BigInt::from(5),
                 BigInt::from(3)
@@ -737,18 +778,18 @@ mod tests {
     #[test]
     fn call_divz_func() {
         let func = ExprFunc::Divz;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(2)));
     }
 
     #[test]
@@ -762,11 +803,11 @@ mod tests {
             ExprFunc::Divz,
         ] {
             assert_eq!(
-                func.call(int_pair(37, 0)),
+                call(func, int_pair(37, 0)),
                 Err(ExprFuncEvalError::DivideByZero)
             );
             assert_eq!(
-                func.call(int_value(3)),
+                call(func, int_value(3)),
                 Err(ExprFuncEvalError::InvalidArgumentType(int_value(3)))
             );
         }
@@ -776,11 +817,11 @@ mod tests {
     fn call_error_func() {
         let func = ExprFunc::Error;
         assert_eq!(
-            func.call(str_value("foobar")),
+            call(func, str_value("foobar")),
             Err(ExprFuncEvalError::ErrorMessage(Rc::from("foobar")))
         );
         assert_eq!(
-            func.call(int_value(0)),
+            call(func, int_value(0)),
             Err(ExprFuncEvalError::InvalidArgumentType(int_value(0)))
         );
     }
@@ -788,32 +829,32 @@ mod tests {
     #[test]
     fn call_log2c_func() {
         let func = ExprFunc::Log2c;
-        assert_eq!(func.call(int_value(1)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(2)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(4)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(5)), Ok(int_value(3)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(4)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(5)), Ok(int_value(3)));
     }
 
     #[test]
     fn call_log2f_func() {
         let func = ExprFunc::Log2f;
-        assert_eq!(func.call(int_value(1)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(2)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(4)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(5)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(4)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(5)), Ok(int_value(2)));
     }
 
     #[test]
     fn call_log2x_func() {
         let func = ExprFunc::Log2x;
-        assert_eq!(func.call(int_value(1)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(2)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(4)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(0x400)), Ok(int_value(10)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(4)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(0x400)), Ok(int_value(10)));
         assert_eq!(
-            func.call(int_value(3)),
+            call(func, int_value(3)),
             Err(ExprFuncEvalError::InexactLogarithm(2, BigUint::from(3u32)))
         );
     }
@@ -822,17 +863,17 @@ mod tests {
     fn logarithm_errors() {
         for func in [ExprFunc::Log2c, ExprFunc::Log2f, ExprFunc::Log2x] {
             assert_eq!(
-                func.call(int_value(0)),
+                call(func, int_value(0)),
                 Err(ExprFuncEvalError::LogarithmOfNonPositive(BigInt::ZERO))
             );
             assert_eq!(
-                func.call(int_value(-3)),
+                call(func, int_value(-3)),
                 Err(ExprFuncEvalError::LogarithmOfNonPositive(BigInt::from(
                     -3
                 )))
             );
             assert_eq!(
-                func.call(str_value("0")),
+                call(func, str_value("0")),
                 Err(ExprFuncEvalError::InvalidArgumentType(str_value("0")))
             );
         }
@@ -841,99 +882,99 @@ mod tests {
     #[test]
     fn call_modc_func() {
         let func = ExprFunc::Modc;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(2)));
     }
 
     #[test]
     fn call_modf_func() {
         let func = ExprFunc::Modf;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(-1)));
     }
 
     #[test]
     fn call_modr_func() {
         let func = ExprFunc::Modr;
-        assert_eq!(func.call(int_pair(4, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(8, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-4, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-8, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(4, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(8, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-4, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-8, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(4, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(8, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-4, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-8, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(4, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(8, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-4, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-8, -3)), Ok(int_value(1)));
         // Break ties by rounding quotient away from zero:
-        assert_eq!(func.call(int_pair(5, 2)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-5, 2)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(5, -2)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(-5, -2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(5, 2)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-5, 2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(5, -2)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(-5, -2)), Ok(int_value(1)));
     }
 
     #[test]
     fn call_modu_func() {
         let func = ExprFunc::Modu;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(2)));
     }
 
     #[test]
     fn call_modz_func() {
         let func = ExprFunc::Modz;
-        assert_eq!(func.call(int_pair(5, 3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, 3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, 3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, 3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, 3)), Ok(int_value(-1)));
-        assert_eq!(func.call(int_pair(5, -3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_pair(6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(7, -3)), Ok(int_value(1)));
-        assert_eq!(func.call(int_pair(-5, -3)), Ok(int_value(-2)));
-        assert_eq!(func.call(int_pair(-6, -3)), Ok(int_value(0)));
-        assert_eq!(func.call(int_pair(-7, -3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(5, 3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, 3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, 3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, 3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, 3)), Ok(int_value(-1)));
+        assert_eq!(call(func, int_pair(5, -3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_pair(6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(7, -3)), Ok(int_value(1)));
+        assert_eq!(call(func, int_pair(-5, -3)), Ok(int_value(-2)));
+        assert_eq!(call(func, int_pair(-6, -3)), Ok(int_value(0)));
+        assert_eq!(call(func, int_pair(-7, -3)), Ok(int_value(-1)));
     }
 
     #[test]
@@ -946,11 +987,11 @@ mod tests {
             ExprFunc::Modz,
         ] {
             assert_eq!(
-                func.call(int_pair(37, 0)),
+                call(func, int_pair(37, 0)),
                 Err(ExprFuncEvalError::ModuloByZero)
             );
             assert_eq!(
-                func.call(int_value(3)),
+                call(func, int_value(3)),
                 Err(ExprFuncEvalError::InvalidArgumentType(int_value(3)))
             );
         }
@@ -959,47 +1000,47 @@ mod tests {
     #[test]
     fn call_sqrtc_func() {
         let func = ExprFunc::Sqrtc;
-        assert_eq!(func.call(int_value(0)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(1)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(2)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(24)), Ok(int_value(5)));
-        assert_eq!(func.call(int_value(25)), Ok(int_value(5)));
-        assert_eq!(func.call(int_value(26)), Ok(int_value(6)));
+        assert_eq!(call(func, int_value(0)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(2)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(24)), Ok(int_value(5)));
+        assert_eq!(call(func, int_value(25)), Ok(int_value(5)));
+        assert_eq!(call(func, int_value(26)), Ok(int_value(6)));
     }
 
     #[test]
     fn call_sqrtf_func() {
         let func = ExprFunc::Sqrtf;
-        assert_eq!(func.call(int_value(0)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(1)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(2)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(24)), Ok(int_value(4)));
-        assert_eq!(func.call(int_value(25)), Ok(int_value(5)));
-        assert_eq!(func.call(int_value(26)), Ok(int_value(5)));
+        assert_eq!(call(func, int_value(0)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(24)), Ok(int_value(4)));
+        assert_eq!(call(func, int_value(25)), Ok(int_value(5)));
+        assert_eq!(call(func, int_value(26)), Ok(int_value(5)));
     }
 
     #[test]
     fn call_sqrtr_func() {
         let func = ExprFunc::Sqrtr;
-        assert_eq!(func.call(int_value(0)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(1)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(2)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(3)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(4)), Ok(int_value(2)));
-        assert_eq!(func.call(int_value(12)), Ok(int_value(3)));
-        assert_eq!(func.call(int_value(13)), Ok(int_value(4)));
-        assert_eq!(func.call(int_value(20)), Ok(int_value(4)));
-        assert_eq!(func.call(int_value(21)), Ok(int_value(5)));
+        assert_eq!(call(func, int_value(0)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(2)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(3)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(4)), Ok(int_value(2)));
+        assert_eq!(call(func, int_value(12)), Ok(int_value(3)));
+        assert_eq!(call(func, int_value(13)), Ok(int_value(4)));
+        assert_eq!(call(func, int_value(20)), Ok(int_value(4)));
+        assert_eq!(call(func, int_value(21)), Ok(int_value(5)));
     }
 
     #[test]
     fn call_sqrtx_func() {
         let func = ExprFunc::Sqrtx;
-        assert_eq!(func.call(int_value(0)), Ok(int_value(0)));
-        assert_eq!(func.call(int_value(1)), Ok(int_value(1)));
-        assert_eq!(func.call(int_value(25)), Ok(int_value(5)));
+        assert_eq!(call(func, int_value(0)), Ok(int_value(0)));
+        assert_eq!(call(func, int_value(1)), Ok(int_value(1)));
+        assert_eq!(call(func, int_value(25)), Ok(int_value(5)));
         assert_eq!(
-            func.call(int_value(2)),
+            call(func, int_value(2)),
             Err(ExprFuncEvalError::InexactSquareRoot(BigUint::from(2u32)))
         );
     }
@@ -1013,11 +1054,11 @@ mod tests {
             ExprFunc::Sqrtx,
         ] {
             assert_eq!(
-                func.call(int_value(-9)),
+                call(func, int_value(-9)),
                 Err(ExprFuncEvalError::SquareRootOfNegative(BigInt::from(-9)))
             );
             assert_eq!(
-                func.call(str_value("0")),
+                call(func, str_value("0")),
                 Err(ExprFuncEvalError::InvalidArgumentType(str_value("0")))
             );
         }
@@ -1026,39 +1067,42 @@ mod tests {
     #[test]
     fn call_atan2_func() {
         let func = ExprFunc::Atan2;
-        assert_eq!(func.call(int_triple(0, 1, 360)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(1, 0, 360)), Ok(int_value(90)));
-        assert_eq!(func.call(int_triple(0, -1, 360)), Ok(int_value(180)));
-        assert_eq!(func.call(int_triple(-1, 0, 360)), Ok(int_value(270)));
-        assert_eq!(func.call(int_triple(1, 1, 0x100)), Ok(int_value(0x20)));
-        assert_eq!(func.call(int_triple(1, -1, 0x100)), Ok(int_value(0x60)));
-        assert_eq!(func.call(int_triple(-1, -1, 0x100)), Ok(int_value(0xa0)));
-        assert_eq!(func.call(int_triple(-1, 1, 0x100)), Ok(int_value(0xe0)));
+        assert_eq!(call(func, int_triple(0, 1, 360)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(1, 0, 360)), Ok(int_value(90)));
+        assert_eq!(call(func, int_triple(0, -1, 360)), Ok(int_value(180)));
+        assert_eq!(call(func, int_triple(-1, 0, 360)), Ok(int_value(270)));
+        assert_eq!(call(func, int_triple(1, 1, 0x100)), Ok(int_value(0x20)));
+        assert_eq!(call(func, int_triple(1, -1, 0x100)), Ok(int_value(0x60)));
+        assert_eq!(call(func, int_triple(-1, -1, 0x100)), Ok(int_value(0xa0)));
+        assert_eq!(call(func, int_triple(-1, 1, 0x100)), Ok(int_value(0xe0)));
         // Test that the third argument can be negative.
-        assert_eq!(func.call(int_triple(0, 1, -360)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(1, 0, -360)), Ok(int_value(-90)));
-        assert_eq!(func.call(int_triple(0, -1, -360)), Ok(int_value(-180)));
-        assert_eq!(func.call(int_triple(-1, 0, -360)), Ok(int_value(-270)));
+        assert_eq!(call(func, int_triple(0, 1, -360)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(1, 0, -360)), Ok(int_value(-90)));
+        assert_eq!(call(func, int_triple(0, -1, -360)), Ok(int_value(-180)));
+        assert_eq!(call(func, int_triple(-1, 0, -360)), Ok(int_value(-270)));
         // Test that arctangents just above zero turns and just below one full
         // turn both round to zero (not to the third argument).
-        assert_eq!(func.call(int_triple(1, 9999999, 360)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(-1, 9999999, 360)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(1, 9999999, -360)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(-1, 9999999, -360)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(1, 9999999, 360)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(-1, 9999999, 360)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(1, 9999999, -360)), Ok(int_value(0)));
+        assert_eq!(
+            call(func, int_triple(-1, 9999999, -360)),
+            Ok(int_value(0))
+        );
     }
 
     #[test]
     fn call_cos_func() {
         let func = ExprFunc::Cos;
-        assert_eq!(func.call(int_triple(0, 360, 100)), Ok(int_value(100)));
-        assert_eq!(func.call(int_triple(60, 360, 100)), Ok(int_value(50)));
-        assert_eq!(func.call(int_triple(90, 360, 100)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(180, 360, 100)), Ok(int_value(-100)));
-        assert_eq!(func.call(int_triple(-480, 360, 100)), Ok(int_value(-50)));
-        assert_eq!(func.call(int_triple(32, 256, 100)), Ok(int_value(71)));
-        assert_eq!(func.call(int_triple(96, 256, 100)), Ok(int_value(-71)));
-        assert_eq!(func.call(int_triple(-32, 256, 100)), Ok(int_value(71)));
-        assert_eq!(func.call(int_triple(-96, -256, 100)), Ok(int_value(-71)));
+        assert_eq!(call(func, int_triple(0, 360, 100)), Ok(int_value(100)));
+        assert_eq!(call(func, int_triple(60, 360, 100)), Ok(int_value(50)));
+        assert_eq!(call(func, int_triple(90, 360, 100)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(180, 360, 100)), Ok(int_value(-100)));
+        assert_eq!(call(func, int_triple(-480, 360, 100)), Ok(int_value(-50)));
+        assert_eq!(call(func, int_triple(32, 256, 100)), Ok(int_value(71)));
+        assert_eq!(call(func, int_triple(96, 256, 100)), Ok(int_value(-71)));
+        assert_eq!(call(func, int_triple(-32, 256, 100)), Ok(int_value(71)));
+        assert_eq!(call(func, int_triple(-96, -256, 100)), Ok(int_value(-71)));
         // Test that we don't lose precision when multiplying the amplitude
         // argument by the floating-point cosine value.
         let big = BigInt::from(14804586976661478719u64)
@@ -1068,21 +1112,21 @@ mod tests {
             int_value(1),
             ExprValue::Integer(big.clone()),
         ]));
-        assert_eq!(func.call(triple), Ok(ExprValue::Integer(big)));
+        assert_eq!(call(func, triple), Ok(ExprValue::Integer(big)));
     }
 
     #[test]
     fn call_sin_func() {
         let func = ExprFunc::Sin;
-        assert_eq!(func.call(int_triple(0, 360, 100)), Ok(int_value(0)));
-        assert_eq!(func.call(int_triple(30, 360, 100)), Ok(int_value(50)));
-        assert_eq!(func.call(int_triple(90, 360, 100)), Ok(int_value(100)));
-        assert_eq!(func.call(int_triple(270, 360, 100)), Ok(int_value(-100)));
-        assert_eq!(func.call(int_triple(-510, 360, 100)), Ok(int_value(-50)));
-        assert_eq!(func.call(int_triple(32, 256, 100)), Ok(int_value(71)));
-        assert_eq!(func.call(int_triple(96, 256, 100)), Ok(int_value(71)));
-        assert_eq!(func.call(int_triple(-32, 256, 100)), Ok(int_value(-71)));
-        assert_eq!(func.call(int_triple(96, -256, 100)), Ok(int_value(-71)));
+        assert_eq!(call(func, int_triple(0, 360, 100)), Ok(int_value(0)));
+        assert_eq!(call(func, int_triple(30, 360, 100)), Ok(int_value(50)));
+        assert_eq!(call(func, int_triple(90, 360, 100)), Ok(int_value(100)));
+        assert_eq!(call(func, int_triple(270, 360, 100)), Ok(int_value(-100)));
+        assert_eq!(call(func, int_triple(-510, 360, 100)), Ok(int_value(-50)));
+        assert_eq!(call(func, int_triple(32, 256, 100)), Ok(int_value(71)));
+        assert_eq!(call(func, int_triple(96, 256, 100)), Ok(int_value(71)));
+        assert_eq!(call(func, int_triple(-32, 256, 100)), Ok(int_value(-71)));
+        assert_eq!(call(func, int_triple(96, -256, 100)), Ok(int_value(-71)));
         // Test that we don't lose precision when multiplying the amplitude
         // argument by the floating-point sine value.
         let big = BigInt::from(14804586976661478719u64)
@@ -1092,20 +1136,20 @@ mod tests {
             int_value(4),
             ExprValue::Integer(big.clone()),
         ]));
-        assert_eq!(func.call(triple), Ok(ExprValue::Integer(big)));
+        assert_eq!(call(func, triple), Ok(ExprValue::Integer(big)));
     }
 
     #[test]
     fn trig_errors() {
         for func in [ExprFunc::Atan2, ExprFunc::Cos, ExprFunc::Sin] {
             assert_eq!(
-                func.call(int_value(3)),
+                call(func, int_value(3)),
                 Err(ExprFuncEvalError::InvalidArgumentType(int_value(3)))
             );
         }
         for func in [ExprFunc::Cos, ExprFunc::Sin] {
             assert_eq!(
-                func.call(int_triple(180, 0, 255)),
+                call(func, int_triple(180, 0, 255)),
                 Err(ExprFuncEvalError::DivideByZero)
             );
         }
@@ -1114,6 +1158,7 @@ mod tests {
     #[test]
     fn round_trips() {
         assert_round_trips(ExprFunc::Atan2);
+        assert_round_trips(ExprFunc::Cfg);
         assert_round_trips(ExprFunc::Cos);
         assert_round_trips(ExprFunc::Divc);
         assert_round_trips(ExprFunc::Divf);

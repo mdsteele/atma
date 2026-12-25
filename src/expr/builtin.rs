@@ -56,6 +56,10 @@ pub(crate) fn make_global_builtin_values()
         add_builtin_function(func, signature.clone(), &mut builtins);
     }
 
+    // Add [str -> str] functions:
+    let signature = Rc::new((ExprType::String, ExprType::String));
+    add_builtin_function(ExprFunc::Cfg, signature, &mut builtins);
+
     // Add [str -> !] functions:
     let signature = Rc::new((ExprType::String, ExprType::Bottom));
     add_builtin_function(ExprFunc::Error, signature, &mut builtins);

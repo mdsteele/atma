@@ -34,6 +34,10 @@ struct Cli {
 enum Command {
     /// Assembles a source file into an object file.
     Asm {
+        /// Set a configuration flag.
+        #[arg(short = 'C', long, value_name = "KEY[=VAL]",
+              value_parser = cfg_parser)]
+        cfg: Vec<(String, String)>,
         /// The source file to assemble.
         source: PathBuf,
         /// The path of the output file.
@@ -42,6 +46,10 @@ enum Command {
     },
     /// Simulates and debugs a compiled binary.
     Db {
+        /// Set a configuration flag.
+        #[arg(short = 'C', long, value_name = "KEY[=VAL]",
+              value_parser = cfg_parser)]
+        cfg: Vec<(String, String)>,
         /// The format of the binary file.
         #[arg(short, long, default_value="auto",
               value_parser = binary_format_parser())]
@@ -56,6 +64,10 @@ enum Command {
     },
     /// Links object files together.
     Ld {
+        /// Set a configuration flag.
+        #[arg(short = 'C', long, value_name = "KEY[=VAL]",
+              value_parser = cfg_parser)]
+        cfg: Vec<(String, String)>,
         /// The linker configuration file.
         config: PathBuf,
         /// The object files to link together.
@@ -94,6 +106,20 @@ fn binary_format_parser() -> impl TypedValueParser {
         })
 }
 
+fn cfg_parser(string: &str) -> Result<(String, String), String> {
+    if string.is_empty() {
+        return Err("key cannot be empty".to_string());
+    }
+    match string.split_once('=') {
+        Some((k, v)) => Ok((k.to_string(), v.to_string())),
+        None => Ok((string.to_string(), string.to_string())),
+    }
+}
+
+fn cfg_map(cfg: Vec<(String, String)>) -> HashMap<Rc<str>, Rc<str>> {
+    cfg.into_iter().map(|(k, v)| (k.into(), v.into())).collect()
+}
+
 //===========================================================================//
 
 enum CliError {
@@ -127,12 +153,14 @@ fn main() -> ExitCode {
 
 fn run_cli() -> Result<(), ExitCode> {
     let result = match Cli::parse().command {
-        Command::Asm { source, output } => command_asm(source, output),
-        Command::Db { format, map, binary, script } => {
-            command_db(format, map, binary, script)
+        Command::Asm { cfg, source, output } => {
+            command_asm(cfg, source, output)
         }
-        Command::Ld { config, objects, map, output } => {
-            command_ld(config, objects, map, output)
+        Command::Db { cfg, format, map, binary, script } => {
+            command_db(cfg, format, map, binary, script)
+        }
+        Command::Ld { cfg, config, objects, map, output } => {
+            command_ld(cfg, config, objects, map, output)
         }
         Command::Obj { objfile } => command_obj(objfile),
     };
@@ -162,13 +190,14 @@ fn set_interrupt_handler(
 //===========================================================================//
 
 fn command_asm(
+    cfg: Vec<(String, String)>,
     source_path: PathBuf,
     opt_output_path: Option<PathBuf>,
 ) -> Result<(), CliError> {
     let mut cache = FileSrcCache::new();
-    let source_code = io::read_to_string(fs::File::open(&source_path)?)?;
+    let code = io::read_to_string(fs::File::open(&source_path)?)?;
     let path = Rc::<str>::from(source_path.to_string_lossy());
-    let obj = match assemble_source(&mut cache, path, &source_code) {
+    let obj = match assemble_source(&mut cache, cfg_map(cfg), path, &code) {
         Ok(obj) => obj,
         Err(asm_errors) => {
             let source_errors = asm_errors.map(AsmError::to_source_error);
@@ -191,6 +220,7 @@ fn command_asm(
 //===========================================================================//
 
 fn command_db(
+    cfg: Vec<(String, String)>,
     binary_format: BinaryFormat,
     opt_map_path: Option<PathBuf>,
     binary_path: PathBuf,
@@ -224,11 +254,11 @@ fn command_db(
     for (key, value) in system.metadata() {
         println!("{key}: {value}");
     }
+    let mut ads_env = AdsEnvironment::create(system, &symbols, io::stdout());
+    ads_env.set_cfg(cfg_map(cfg));
     if let Some(ads_path) = opt_ads_path {
         let file = fs::File::open(&ads_path)?;
         let source = io::read_to_string(file)?;
-        let mut ads_env =
-            AdsEnvironment::create(system, &symbols, io::stdout());
         let source_path = Rc::<str>::from(ads_path.to_string_lossy());
         match ads_env.append_program(&mut cache, source_path, &source) {
             Ok(()) => std::mem::drop(source),
@@ -250,8 +280,6 @@ fn command_db(
             }
         }
     } else {
-        let mut ads_env =
-            AdsEnvironment::create(system, &symbols, io::stdout());
         let interrupted = Arc::new(AtomicBool::new(false));
         set_interrupt_handler(interrupted.clone())?;
         let mut editor = rustyline::DefaultEditor::new()?;
@@ -303,6 +331,7 @@ fn command_db(
 //===========================================================================//
 
 fn command_ld(
+    cfg: Vec<(String, String)>,
     config_path: PathBuf,
     objfile_paths: Vec<PathBuf>,
     opt_map_path: Option<PathBuf>,
@@ -310,9 +339,9 @@ fn command_ld(
 ) -> Result<(), CliError> {
     let mut cache = FileSrcCache::new();
     let config = {
-        let source_code = io::read_to_string(fs::File::open(&config_path)?)?;
+        let code = io::read_to_string(fs::File::open(&config_path)?)?;
         let path = Rc::<str>::from(config_path.to_string_lossy());
-        match LinkConfig::from_source(&mut cache, path, &source_code) {
+        match LinkConfig::from_source(&mut cache, cfg_map(cfg), path, &code) {
             Ok(config) => config,
             Err(errs) => {
                 let path = Rc::<str>::from(config_path.to_string_lossy());

@@ -6,6 +6,7 @@ use atma::expr::{
 use atma::link::{ConfigAttr, ConfigEntryKind, ConfigError, LinkConfig};
 use num_bigint::BigInt;
 use std::assert_matches;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 //===========================================================================//
@@ -15,7 +16,9 @@ fn config_errors(source: &str) -> Vec<ConfigError> {
     let config_source = Rc::<str>::from(source);
     let mut cache = atma::error::StrSrcCache::new();
     cache.add_source(config_path.clone(), config_source.clone());
-    match LinkConfig::from_source(&mut cache, config_path, &config_source) {
+    let cfg = HashMap::new();
+    match LinkConfig::from_source(&mut cache, cfg, config_path, &config_source)
+    {
         Ok(_) => vec![],
         Err(errs) => errs.into_iter().collect::<Vec<_>>(),
     }

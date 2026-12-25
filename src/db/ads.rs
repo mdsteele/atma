@@ -91,6 +91,11 @@ impl<W: Write> AdsEnvironment<W> {
         }
     }
 
+    /// Sets configuration flags for the environment.
+    pub fn set_cfg(&mut self, cfg: HashMap<Rc<str>, Rc<str>>) {
+        self.env.set_cfg(cfg);
+    }
+
     /// Compiles the given source code and appends it to the current program.
     ///
     /// If the source code fails to compile, returns an error and has no other
@@ -133,7 +138,7 @@ impl<W: Write> AdsEnvironment<W> {
                 debug_assert!(self.value_stack.len() >= 2);
                 let rhs = self.value_stack.pop().unwrap();
                 let lhs = self.value_stack.pop().unwrap();
-                match lhs.unwrap_func().call(rhs) {
+                match lhs.unwrap_func().call(&self.env, rhs) {
                     Ok(result) => self.value_stack.push(result),
                     Err(error) => {
                         return Err(AdsRuntimeError::ExprEvalError {

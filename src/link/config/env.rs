@@ -4,9 +4,9 @@ use super::variable::ConfigVarContextOr;
 use crate::addr::Addr;
 use crate::error::{Errs, SrcSpan};
 use crate::expr::{
-    ExprBinOp, ExprCompiler, ExprEnv, ExprLabel, ExprNotStaticReason,
-    ExprStatic, ExprSymbolProvenance, ExprType, ExprTypeError, ExprTypeResult,
-    ExprUnOp, ExprValue,
+    ExprBinOp, ExprCompiler, ExprEvalEnv, ExprLabel, ExprNotStaticReason,
+    ExprStatic, ExprSymbolProvenance, ExprType, ExprTypeEnv, ExprTypeError,
+    ExprTypeResult, ExprUnOp, ExprValue,
 };
 use crate::obj::{ObjExpr, ObjExprOp, ObjSrcContext, ObjSrcLoc};
 use crate::parse::{ExprAst, HereLabelKind, IdentifierAst, LinkConfigAst};
@@ -25,6 +25,7 @@ pub(super) struct ConfigDecl {
 //===========================================================================//
 
 pub(super) struct ConfigTypeEnv {
+    cfg: HashMap<Rc<str>, Rc<str>>,
     context_stack: Vec<Rc<ObjSrcContext>>,
     builtins: HashMap<Rc<str>, (ExprValue, ExprType)>,
     exports: HashMap<Rc<str>, ObjSrcLoc>,
@@ -33,15 +34,23 @@ pub(super) struct ConfigTypeEnv {
 }
 
 impl ConfigTypeEnv {
-    pub fn new(root_path: Rc<str>) -> ConfigTypeEnv {
+    pub fn new(
+        cfg: HashMap<Rc<str>, Rc<str>>,
+        root_path: Rc<str>,
+    ) -> ConfigTypeEnv {
         let root_context = Rc::new(ObjSrcContext::root(root_path));
         ConfigTypeEnv {
+            cfg,
             context_stack: vec![root_context],
             builtins: make_config_builtin_values(),
             exports: HashMap::new(),
             imports: HashMap::new(),
             variables: HashMap::new(),
         }
+    }
+
+    pub fn into_cfg(self) -> HashMap<Rc<str>, Rc<str>> {
+        self.cfg
     }
 
     pub fn current_src_path(&self) -> &Rc<str> {
@@ -164,7 +173,7 @@ impl ConfigTypeEnv {
     }
 }
 
-impl ExprEnv for ConfigTypeEnv {
+impl ExprTypeEnv for ConfigTypeEnv {
     type Op = ObjExprOp;
 
     fn typecheck_here_label(
@@ -262,7 +271,7 @@ impl ExprEnv for ConfigTypeEnv {
         }))
     }
 
-    fn with_addr_static(
+    fn label_with_addr(
         &self,
         op_span: SrcSpan,
         _address: BigInt,
@@ -270,6 +279,12 @@ impl ExprEnv for ConfigTypeEnv {
         Err(Errs::one(ExprTypeError::WithAddrOutsideOfAnyAddrSpace {
             op_span,
         }))
+    }
+}
+
+impl ExprEvalEnv for ConfigTypeEnv {
+    fn get_config_value(&self, key: &str) -> Option<Rc<str>> {
+        self.cfg.get(key).cloned()
     }
 }
 

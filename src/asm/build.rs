@@ -39,11 +39,12 @@ use std::rc::Rc;
 /// Assembles an object file from source code.
 pub fn assemble_source(
     cache: &mut dyn SrcCache,
+    cfg: HashMap<Rc<str>, Rc<str>>,
     src_path: Rc<str>,
     source_code: &str,
 ) -> AsmResult<ObjFile> {
     let mut errs = Errs::<AsmError>::new();
-    let mut assembler = Assembler::new(cache, src_path);
+    let mut assembler = Assembler::new(cache, cfg, src_path);
     if let Some(module) = errs.ok(assembler.env.parse_source(source_code)) {
         errs.also(assembler.predeclare_module(&module));
         errs.also(assembler.expand_module(module));
@@ -65,12 +66,16 @@ struct Assembler<'a> {
 }
 
 impl<'a> Assembler<'a> {
-    fn new(cache: &'a mut dyn SrcCache, root_path: Rc<str>) -> Assembler<'a> {
+    fn new(
+        cache: &'a mut dyn SrcCache,
+        cfg: HashMap<Rc<str>, Rc<str>>,
+        root_path: Rc<str>,
+    ) -> Assembler<'a> {
         let (arch_tree, macros) = make_predefined_arch_macros();
         Assembler {
             cache,
             macros,
-            env: AsmTypeEnv::new(root_path, arch_tree),
+            env: AsmTypeEnv::new(cfg, root_path, arch_tree),
             next_chunk_index: 0,
             chunks: BTreeMap::new(),
             imports: Vec::new(),
@@ -918,6 +923,7 @@ impl<'a> Assembler<'a> {
 
     fn finish(self) -> ObjFile {
         ObjFile {
+            cfg: self.env.into_cfg(),
             chunks: self.chunks.into_values().collect(),
             imports: self.imports,
             variables: self.variables,

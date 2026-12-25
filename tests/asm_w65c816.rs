@@ -1,4 +1,5 @@
 use atma;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 //===========================================================================//
@@ -17,8 +18,9 @@ fn assemble(source: &str) -> Vec<u8> {
     ));
     let mut cache = atma::error::StrSrcCache::new();
     cache.add_source(asm_path.clone(), asm_source.clone());
+    let cfg = HashMap::new();
     let obj_file =
-        atma::asm::assemble_source(&mut cache, asm_path, &asm_source)
+        atma::asm::assemble_source(&mut cache, cfg, asm_path, &asm_source)
             .expect(&format!("Failed to assemble {source:?} for {arch}"));
     assert_eq!(obj_file.chunks.len(), 1);
     let obj_chunk = &obj_file.chunks[0];

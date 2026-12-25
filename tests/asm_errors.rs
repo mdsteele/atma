@@ -7,6 +7,7 @@ use atma::expr::{
 use atma::parse::BinOpAst;
 use num_bigint::BigInt;
 use std::assert_matches;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 //===========================================================================//
@@ -16,7 +17,8 @@ fn asm_errors(source: &str) -> Vec<AsmError> {
     let asm_source = Rc::<str>::from(source);
     let mut cache = atma::error::StrSrcCache::new();
     cache.add_source(asm_path.clone(), asm_source.clone());
-    match atma::asm::assemble_source(&mut cache, asm_path, &asm_source) {
+    let cfg = HashMap::new();
+    match atma::asm::assemble_source(&mut cache, cfg, asm_path, &asm_source) {
         Ok(_) => vec![],
         Err(errs) => errs.into_iter().collect::<Vec<_>>(),
     }

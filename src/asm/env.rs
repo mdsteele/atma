@@ -4,9 +4,9 @@ use super::error::{AsmError, AsmResult};
 use crate::addr::{Addr, Offset, Size};
 use crate::error::{Errs, SrcSpan};
 use crate::expr::{
-    ExprBinOp, ExprCompiler, ExprEnv, ExprLabel, ExprNotStaticReason,
-    ExprStatic, ExprSymbolProvenance, ExprType, ExprTypeError, ExprTypeResult,
-    ExprUnOp, ExprValue, make_global_builtin_values,
+    ExprBinOp, ExprCompiler, ExprEvalEnv, ExprLabel, ExprNotStaticReason,
+    ExprStatic, ExprSymbolProvenance, ExprType, ExprTypeEnv, ExprTypeError,
+    ExprTypeResult, ExprUnOp, ExprValue, make_global_builtin_values,
 };
 use crate::obj::{
     ObjExpr, ObjExprOp, ObjPatch, ObjPatchData, ObjSrcContext, ObjSrcLoc,
@@ -24,6 +24,7 @@ use std::rc::Rc;
 //===========================================================================//
 
 pub(super) struct AsmTypeEnv {
+    cfg: HashMap<Rc<str>, Rc<str>>,
     arch_tree: ArchTree,
     builtins: HashMap<Rc<str>, (ExprValue, ExprType)>,
     charmaps: HashMap<Rc<str>, (SrcSpan, Charmap)>,
@@ -41,9 +42,14 @@ pub(super) struct AsmTypeEnv {
 }
 
 impl AsmTypeEnv {
-    pub fn new(root_path: Rc<str>, arch_tree: ArchTree) -> AsmTypeEnv {
+    pub fn new(
+        cfg: HashMap<Rc<str>, Rc<str>>,
+        root_path: Rc<str>,
+        arch_tree: ArchTree,
+    ) -> AsmTypeEnv {
         let root_context = Rc::new(ObjSrcContext::root(root_path));
         AsmTypeEnv {
+            cfg,
             arch_tree,
             builtins: make_global_builtin_values(),
             charmaps: HashMap::new(),
@@ -52,6 +58,10 @@ impl AsmTypeEnv {
             context_stack: vec![root_context],
             scope_stack: vec![AsmScopeEnv::root()],
         }
+    }
+
+    pub fn into_cfg(self) -> HashMap<Rc<str>, Rc<str>> {
+        self.cfg
     }
 
     pub fn arch_tree(&self) -> &ArchTree {
@@ -598,7 +608,7 @@ impl AsmTypeEnv {
     }
 }
 
-impl ExprEnv for AsmTypeEnv {
+impl ExprTypeEnv for AsmTypeEnv {
     type Op = ObjExprOp;
 
     fn typecheck_here_label(
@@ -725,7 +735,7 @@ impl ExprEnv for AsmTypeEnv {
         }
     }
 
-    fn with_addr_static(
+    fn label_with_addr(
         &self,
         op_span: SrcSpan,
         address: BigInt,
@@ -742,6 +752,12 @@ impl ExprEnv for AsmTypeEnv {
                 op_span,
             }))
         }
+    }
+}
+
+impl ExprEvalEnv for AsmTypeEnv {
+    fn get_config_value(&self, key: &str) -> Option<Rc<str>> {
+        self.cfg.get(key).cloned()
     }
 }
 

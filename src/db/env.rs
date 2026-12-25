@@ -2,10 +2,10 @@ use super::error::{AdsError, AdsResult, AdsSrcContext, AdsSrcLoc};
 use super::inst::{AdsFrameRef, AdsInstruction};
 use crate::error::{Errs, SrcSpan};
 use crate::expr::{
-    ExprBinOp, ExprCompiler, ExprEnv, ExprLabel, ExprNotStaticContext,
+    ExprBinOp, ExprCompiler, ExprEvalEnv, ExprLabel, ExprNotStaticContext,
     ExprNotStaticReason, ExprStatic, ExprSymbolProvenance, ExprType,
-    ExprTypeError, ExprTypeResult, ExprUnOp, ExprValue, VarNotStaticContext,
-    make_global_builtin_values,
+    ExprTypeEnv, ExprTypeError, ExprTypeResult, ExprUnOp, ExprValue,
+    VarNotStaticContext, make_global_builtin_values,
 };
 use crate::parse::AdsModuleAst;
 use crate::parse::{ExprAst, HereLabelKind, IdentifierAst, SymbolTable};
@@ -237,6 +237,7 @@ impl AdsScope {
 //===========================================================================//
 
 pub(super) struct AdsTypeEnv {
+    cfg: HashMap<Rc<str>, Rc<str>>,
     proc_registers: BTreeMap<Rc<str>, &'static [&'static str]>,
     builtins: HashMap<Rc<str>, (ExprValue, ExprType)>,
     symbols: HashMap<Rc<str>, ExprLabel>,
@@ -258,12 +259,17 @@ impl AdsTypeEnv {
         let default_proc_name = system.selected_processor_name();
         let root_scope = AdsScope::new(0, default_proc_name);
         AdsTypeEnv {
+            cfg: HashMap::new(),
             proc_registers,
             builtins: make_global_builtin_values(),
             symbols: collect_symbols(symbols),
             context_stack: vec![root_context],
             frame_stack: vec![vec![root_scope]],
         }
+    }
+
+    pub fn set_cfg(&mut self, cfg: HashMap<Rc<str>, Rc<str>>) {
+        self.cfg.extend(cfg);
     }
 
     fn current_scope(&self) -> &AdsScope {
@@ -477,7 +483,7 @@ impl AdsTypeEnv {
     }
 }
 
-impl ExprEnv for AdsTypeEnv {
+impl ExprTypeEnv for AdsTypeEnv {
     type Op = AdsInstruction;
 
     fn typecheck_here_label(
@@ -560,12 +566,18 @@ impl ExprEnv for AdsTypeEnv {
         todo!("use address space of current proc")
     }
 
-    fn with_addr_static(
+    fn label_with_addr(
         &self,
         _op_span: SrcSpan,
         _address: BigInt,
     ) -> ExprTypeResult<ExprLabel> {
         todo!("use address space of current proc")
+    }
+}
+
+impl ExprEvalEnv for AdsTypeEnv {
+    fn get_config_value(&self, key: &str) -> Option<Rc<str>> {
+        self.cfg.get(key).cloned()
     }
 }
 

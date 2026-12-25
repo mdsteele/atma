@@ -23,6 +23,7 @@ use crate::parse::{
     LinkConfigAst, LinkDirectiveAst, LinkEntryAst,
 };
 use num_bigint::BigInt;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -37,12 +38,14 @@ pub(super) struct ConfigBuilder<'a> {
 impl<'a> ConfigBuilder<'a> {
     pub(super) fn new(
         cache: &'a mut dyn SrcCache,
+        cfg: HashMap<Rc<str>, Rc<str>>,
         root_path: Rc<str>,
     ) -> ConfigBuilder<'a> {
         ConfigBuilder {
             cache,
-            env: ConfigTypeEnv::new(root_path),
+            env: ConfigTypeEnv::new(cfg, root_path),
             config: LinkConfig {
+                cfg: HashMap::new(),
                 addrspaces: Vec::new(),
                 regions: Vec::new(),
                 sections: Vec::new(),
@@ -60,6 +63,7 @@ impl<'a> ConfigBuilder<'a> {
     ) -> ConfigResult<LinkConfig> {
         let config_ast = self.env.parse_source(source_code)?;
         self.visit_config(config_ast)?;
+        self.config.cfg = self.env.into_cfg();
         Ok(self.config)
     }
 

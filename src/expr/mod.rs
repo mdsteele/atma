@@ -17,7 +17,8 @@ pub(crate) use builtin::make_global_builtin_values;
 pub(crate) use check::ExprCompiler;
 pub(crate) use declare::DeclareEnv;
 pub use declare::DeclareError;
-pub(crate) use env::{ExprEnv, ExprOp};
+pub use env::ExprEvalEnv;
+pub(crate) use env::{ExprOp, ExprTypeEnv};
 pub(crate) use error::ExprStatic;
 pub use error::{
     ExprEvalError, ExprNotStaticContext, ExprNotStaticReason, ExprTypeError,

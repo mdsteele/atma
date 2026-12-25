@@ -5,7 +5,9 @@ use super::types::{
 };
 use crate::addr::BitWidth;
 use crate::error::Errs;
-use crate::expr::{ExprEvalError, ExprFunc, ExprLabel, ExprValue};
+use crate::expr::{
+    ExprEvalEnv, ExprEvalError, ExprFunc, ExprLabel, ExprValue,
+};
 use crate::obj::{ObjExpr, ObjExprOp};
 use num_bigint::BigInt;
 use std::collections::HashMap;
@@ -114,15 +116,16 @@ impl<'a> LinkSymbolContext<'a> {
 
 //===========================================================================//
 
-pub(super) struct LinkEvalEnv {
+pub(super) struct LinkEvalEnv<'a> {
+    cfg: &'a HashMap<Rc<str>, Rc<str>>,
     /// Evaluated variable values, or `None` for variables whose evaluation
     /// failed.
     variables: Vec<Option<ExprValue>>,
 }
 
-impl LinkEvalEnv {
-    pub fn new() -> Self {
-        Self { variables: Vec::new() }
+impl<'a> LinkEvalEnv<'a> {
+    pub fn new(cfg: &'a HashMap<Rc<str>, Rc<str>>) -> Self {
+        Self { cfg, variables: Vec::new() }
     }
 
     /// Evaluates an expression and pushes the result onto the variable stack.
@@ -184,10 +187,16 @@ impl LinkEvalEnv {
     }
 }
 
+impl<'a> ExprEvalEnv for LinkEvalEnv<'a> {
+    fn get_config_value(&self, key: &str) -> Option<Rc<str>> {
+        self.cfg.get(key).cloned()
+    }
+}
+
 //===========================================================================//
 
 struct ExprEvaluator<'a> {
-    env: &'a LinkEvalEnv,
+    env: &'a LinkEvalEnv<'a>,
     symbol_context: &'a LinkSymbolContext<'a>,
     ops: &'a [ObjExprOp],
     op_index: usize,
@@ -217,15 +226,16 @@ impl<'a> ExprEvaluator<'a> {
                 ObjExprOp::Apply { context, arg_span } => {
                     let arg_value = self.pop_value()?;
                     let func = self.pop_func()?;
-                    let ret_value = func.call(arg_value).map_err(|error| {
-                        Errs::one(LinkError::ExprEvalError {
-                            context: context.clone(),
-                            error: ExprEvalError::FuncEvalError {
-                                arg_span: *arg_span,
-                                error,
-                            },
-                        })
-                    })?;
+                    let ret_value =
+                        func.call(self.env, arg_value).map_err(|error| {
+                            Errs::one(LinkError::ExprEvalError {
+                                context: context.clone(),
+                                error: ExprEvalError::FuncEvalError {
+                                    arg_span: *arg_span,
+                                    error,
+                                },
+                            })
+                        })?;
                     self.push_value(ret_value);
                 }
                 ObjExprOp::BinOp {

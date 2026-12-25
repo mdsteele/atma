@@ -5,6 +5,7 @@ use atma::link::{LinkConfig, LinkError};
 use atma::obj::{ObjFile, ObjPatchIntType};
 use num_bigint::BigInt;
 use std::assert_matches;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 //===========================================================================//
@@ -26,14 +27,16 @@ fn link_errors(config_source: &str, asm_sources: &[&str]) -> Vec<LinkError> {
             let asm_path = Rc::<str>::from(format!("asm{index}"));
             let asm_source = Rc::<str>::from(*asm_source);
             cache.add_source(asm_path.clone(), asm_source.clone());
-            assemble_source(&mut cache, asm_path, &asm_source).unwrap()
+            let cfg = HashMap::new();
+            assemble_source(&mut cache, cfg, asm_path, &asm_source).unwrap()
         })
         .collect::<Vec<ObjFile>>();
     let config = {
         let config_path = Rc::<str>::from("config");
         let config_source = Rc::<str>::from(config_source);
         cache.add_source(config_path.clone(), config_source.clone());
-        LinkConfig::from_source(&mut cache, config_path, &config_source)
+        let cfg = HashMap::new();
+        LinkConfig::from_source(&mut cache, cfg, config_path, &config_source)
             .unwrap()
     };
     match config.link_objects(obj_files) {

@@ -89,12 +89,13 @@ impl PatchedFile {
             }
         }
 
-        let mut patcher = FilePatcher::new(LinkSymbolContext {
+        let context = LinkSymbolContext {
             address_space_widths,
             chunk_metadata,
             section_metadata,
             symbol_addrs,
-        });
+        };
+        let mut patcher = FilePatcher::new(&object_file.cfg, context);
         errs.also(patcher.evaluate_variables(object_file.variables));
         let mut patched_chunks = Vec::<PatchedChunk>::new();
         for chunk in object_file.chunks {
@@ -126,13 +127,16 @@ pub(super) struct PatchedChunk {
 //===========================================================================//
 
 struct FilePatcher<'a> {
+    env: LinkEvalEnv<'a>,
     context: LinkSymbolContext<'a>,
-    env: LinkEvalEnv,
 }
 
 impl<'a> FilePatcher<'a> {
-    pub fn new(context: LinkSymbolContext<'a>) -> Self {
-        Self { context, env: LinkEvalEnv::new() }
+    pub fn new(
+        cfg: &'a HashMap<Rc<str>, Rc<str>>,
+        context: LinkSymbolContext<'a>,
+    ) -> Self {
+        Self { env: LinkEvalEnv::new(cfg), context }
     }
 
     pub fn evaluate_variables(

@@ -11,8 +11,17 @@ use std::rc::Rc;
 
 //===========================================================================//
 
+/// An environment in which expressions can be evaluated.
+pub trait ExprEvalEnv {
+    /// Returns the config value, if any, associated with the given key in this
+    /// evaluation context.
+    fn get_config_value(&self, key: &str) -> Option<Rc<str>>;
+}
+
+//===========================================================================//
+
 /// A type environment in which expressions can be typechecked.
-pub(crate) trait ExprEnv {
+pub(crate) trait ExprTypeEnv: ExprEvalEnv {
     type Op: ExprOp;
 
     fn typecheck_here_label(
@@ -64,9 +73,9 @@ pub(crate) trait ExprEnv {
     /// to create a label in the current address space.
     fn with_addr_op(&self, op_span: SrcSpan) -> ExprTypeResult<Self::Op>;
 
-    /// Returns a label in the current address space with the given static
-    /// integer address.
-    fn with_addr_static(
+    /// Returns a label in the current address space with the given integer
+    /// address.
+    fn label_with_addr(
         &self,
         op_span: SrcSpan,
         address: BigInt,

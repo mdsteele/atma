@@ -28,6 +28,8 @@ pub use variable::ConfigVariableOr;
 /// A linker configuration for a binary.
 #[derive(Debug)]
 pub struct LinkConfig {
+    /// Config flags.
+    pub cfg: HashMap<Rc<str>, Rc<str>>,
     /// Configurations for the address spaces that memory regions exist in.
     pub addrspaces: Vec<AddrspaceConfig>,
     /// Configurations for memory regions that sections can be placed
@@ -55,10 +57,11 @@ impl LinkConfig {
     /// Sources source code into a linker configuration.
     pub fn from_source(
         cache: &mut dyn SrcCache,
+        cfg: HashMap<Rc<str>, Rc<str>>,
         src_path: Rc<str>,
         source_code: &str,
     ) -> ConfigResult<LinkConfig> {
-        ConfigBuilder::new(cache, src_path).build(source_code)
+        ConfigBuilder::new(cache, cfg, src_path).build(source_code)
     }
 
     /// Given a set of object files, patches all chunks and returns them in the
@@ -69,7 +72,7 @@ impl LinkConfig {
     ) -> LinkResult<LinkedBinary> {
         let mut positioned_binary =
             PositionedBinary::position(self, &object_files)?;
-        let mut eval_env = LinkEvalEnv::new();
+        let mut eval_env = LinkEvalEnv::new(&self.cfg);
         self.resolve_symbols(&mut positioned_binary, &mut eval_env)?;
         let patched_files =
             PatchedFile::patch_all(object_files, &positioned_binary)?;

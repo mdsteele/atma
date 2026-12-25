@@ -1,5 +1,5 @@
 use super::binop::ExprBinOp;
-use super::env::{ExprEnv, ExprOp};
+use super::env::{ExprOp, ExprTypeEnv};
 use super::error::{
     ExprEvalError, ExprNotStaticReason, ExprStatic, ExprTypeError,
     ExprTypeResult,
@@ -46,7 +46,7 @@ enum Task {
 
 //===========================================================================//
 
-pub(crate) struct ExprCompiler<'a, E: ExprEnv> {
+pub(crate) struct ExprCompiler<'a, E: ExprTypeEnv> {
     env: &'a E,
     types: Vec<(ExprType, ExprStatic)>,
     ops: Vec<E::Op>,
@@ -54,7 +54,7 @@ pub(crate) struct ExprCompiler<'a, E: ExprEnv> {
     errs: Errs<ExprTypeError>,
 }
 
-impl<'a, E: ExprEnv> ExprCompiler<'a, E> {
+impl<'a, E: ExprTypeEnv> ExprCompiler<'a, E> {
     pub(crate) fn new(env: &'a E) -> ExprCompiler<'a, E> {
         ExprCompiler {
             env,
@@ -298,7 +298,7 @@ impl<'a, E: ExprEnv> ExprCompiler<'a, E> {
         let reason = match (func_static, arg_static) {
             (Ok(func_value), Ok(arg_value)) => {
                 let func = func_value.unwrap_func();
-                match func.call(arg_value) {
+                match func.call(self.env, arg_value) {
                     Ok(result_value) => {
                         self.ops.pop().unwrap();
                         self.ops.pop().unwrap();
@@ -913,7 +913,7 @@ impl<'a, E: ExprEnv> ExprCompiler<'a, E> {
         match arg_static {
             Ok(arg_value) => {
                 let addr = arg_value.unwrap_int();
-                match self.errs.ok(self.env.with_addr_static(op_span, addr)) {
+                match self.errs.ok(self.env.label_with_addr(op_span, addr)) {
                     Some(result_label) => {
                         let result_value = ExprValue::Label(result_label);
                         self.ops.pop().unwrap();
