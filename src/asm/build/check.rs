@@ -1,6 +1,6 @@
 //! Typechecking utilities common to multiple assembly directives.
 
-use super::error::{AsmError, AsmResult};
+use super::super::error::{AsmError, AsmResult};
 use crate::asm::env::AsmTypeEnv;
 use crate::error::Errs;
 use crate::expr::{ExprStatic, ExprType, ExprValue};

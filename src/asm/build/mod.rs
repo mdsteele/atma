@@ -1,15 +1,22 @@
-use super::assign::assemble_assignment;
-use super::check::{
+mod assign;
+mod check;
+mod chunk;
+mod int_data;
+mod repeat;
+mod str_data;
+
+use self::assign::assemble_assignment;
+use self::check::{
     bigint_range, typecheck_dir_expr_as, typecheck_static_dir_expr_as,
 };
-use super::chunk::{AsmChunkAttrs, AsmWithAttrs, validate_chunk_location};
+use self::chunk::{AsmChunkAttrs, AsmWithAttrs, validate_chunk_location};
+use self::int_data::{assemble_int_data, int_patch_type};
+use self::repeat::typecheck_iterator;
+use self::str_data::{assemble_str_data, define_charmap};
 use super::env::{AsmDeclValue, AsmTypeEnv};
 use super::error::{AsmError, AsmResult};
-use super::int_data::{assemble_int_data, int_patch_type};
 use super::macros::MacroTable;
 use super::predef::make_predefined_arch_macros;
-use super::repeat::typecheck_iterator;
-use super::str_data::{assemble_str_data, define_charmap};
 use crate::addr::{Offset, Size};
 use crate::error::{Errs, SrcCache, SrcSpan};
 use crate::expr::{

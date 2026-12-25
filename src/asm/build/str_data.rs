@@ -1,7 +1,7 @@
-use super::charmap::Charmap;
+use super::super::charmap::Charmap;
+use super::super::env::AsmTypeEnv;
+use super::super::error::{AsmError, AsmResult};
 use super::check::{bigint_range, typecheck_static_dir_expr_as};
-use super::env::AsmTypeEnv;
-use super::error::{AsmError, AsmResult};
 use crate::error::{Errs, SrcSpan};
 use crate::expr::{ExprStatic, ExprType, ExprValue};
 use crate::parse::{AsmCharmapAst, AsmStrType, ExprAst};

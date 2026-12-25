@@ -1,6 +1,6 @@
+use super::super::env::AsmTypeEnv;
+use super::super::error::{AsmError, AsmResult};
 use super::check::bigint_range;
-use super::env::AsmTypeEnv;
-use super::error::{AsmError, AsmResult};
 use crate::addr::Endianness;
 use crate::error::{Errs, SrcSpan};
 use crate::expr::ExprType;
