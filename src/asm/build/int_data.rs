@@ -12,6 +12,32 @@ use num_bigint::BigInt;
 
 pub(super) fn assemble_int_data(
     env: &mut AsmTypeEnv,
+    int_data_ast: AsmIntDataAst,
+) -> AsmResult<()> {
+    let mut errs = Errs::<AsmError>::new();
+    if env.current_chunk().is_none() {
+        errs.push(AsmError::DirectiveNotInSection {
+            directive: int_data_ast.int_type.directive(),
+            loc: env.make_loc(int_data_ast.directive_span),
+        });
+    }
+    if let Some(int_type) = errs.ok(int_patch_type(env, &int_data_ast)) {
+        for expr_ast in int_data_ast.expressions {
+            errs.also(assemble_int_data_expr(
+                env,
+                int_data_ast.int_type.directive(),
+                int_type,
+                expr_ast,
+            ));
+        }
+    }
+    errs.result()
+}
+
+//===========================================================================//
+
+fn assemble_int_data_expr(
+    env: &mut AsmTypeEnv,
     directive: &'static str,
     int_type: ObjPatchIntType,
     expr_ast: ExprAst,
@@ -122,7 +148,7 @@ impl Default for IntDataValue {
 
 //===========================================================================//
 
-pub(super) fn int_patch_type(
+fn int_patch_type(
     env: &AsmTypeEnv,
     int_data_ast: &AsmIntDataAst,
 ) -> AsmResult<ObjPatchIntType> {

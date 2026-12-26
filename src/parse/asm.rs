@@ -112,18 +112,18 @@ impl AsmStmtAst {
                         AsmStmtAst::Label(label)
                     }
                 });
-            let cond_dir = directive(".IF")
+            let cond_dir = directive(AsmCondAst::IF_DIRECTIVE)
                 .ignore_then(ExprAst::parser())
                 .then(braced_stmts.clone())
                 .then(
-                    directive(".ELIF")
+                    directive(AsmCondAst::ELIF_DIRECTIVE)
                         .ignore_then(ExprAst::parser())
                         .then(braced_stmts.clone())
                         .repeated()
                         .collect::<Vec<_>>(),
                 )
                 .then(
-                    directive(".ELSE")
+                    directive(AsmCondAst::ELSE_DIRECTIVE)
                         .ignore_then(braced_stmts.clone())
                         .or_not(),
                 )
@@ -402,6 +402,12 @@ pub struct AsmCondAst {
     pub elif_blocks: Vec<(ExprAst, Vec<AsmStmtAst>)>,
     /// The body of the "else" block, if any.
     pub else_block: Option<Vec<AsmStmtAst>>,
+}
+
+impl AsmCondAst {
+    pub(crate) const IF_DIRECTIVE: &str = ".IF";
+    pub(crate) const ELIF_DIRECTIVE: &str = ".ELIF";
+    pub(crate) const ELSE_DIRECTIVE: &str = ".ELSE";
 }
 
 //===========================================================================//
